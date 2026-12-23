@@ -4,8 +4,9 @@
 const LANE = 2.2;           // width of one lane
 const EDGE = 2;             // lanes run from -EDGE to EDGE
 const GRAVITY = 28;
-const JUMP = 10.5;          // a jump stays in the air for .75 s
-const BOUNCE = 16.8;        // a bounce pad throws you for 1.2 s
+const JUMP = 12;            // holding jump keeps you in the air for .86 s
+const SHORT = 4;            // letting go early cuts the climb to this speed
+const TAP = .06;            // even the quickest tap climbs this long
 const AIR = 2 * JUMP / GRAVITY;
 const HOP = .13;            // seconds to change one lane
 const VIEW = 125;           // how far ahead panels are visible
@@ -42,7 +43,8 @@ const mix = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
 const rgba = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 const pick = list => list[Math.floor(Math.random() * list.length)];
-const speedAt = z => 14 + 15 * (1 - Math.exp(-Math.max(0, z) / 1800));
+// Keeps getting faster: about 1.7x after a minute, 3x after two, over 5x after three
+const speedAt = z => Math.min(70, 13 + Math.max(0, z) * .009);
 
 export function start() {
   document.title = 'Tim in space';
@@ -63,24 +65,18 @@ export function start() {
   let W, H, focal, back, horizon;
   let g; // everything that belongs to one run
   let best = 0;
-  try { best = Number(localStorage.getItem('space-best')) || 0; } catch {}
+  try { best = Number(localStorage.getItem('space-best-distance')) || 0; } catch {}
 
   // ---------- Course ----------
 
   const overlaps = (lane, z0, z1) => q => q.lane === lane && q.z0 < z1 + 1 && q.z1 > z0 - 1;
 
   function addPanel(lane, z0, len, opts = {}) {
-    const panel = { lane, x: lane * LANE, z0, z1: z0 + len, flash: 0, bounce: false, main: true, ...opts };
+    const panel = { lane, x: lane * LANE, z0, z1: z0 + len, flash: 0, main: true, ...opts };
     if (panel.main) g.panels = g.panels.filter(q => q.main || !overlaps(lane, z0, panel.z1)(q));
     else if (g.panels.some(overlaps(lane, z0, panel.z1))) return null;
     g.panels.push(panel);
     return panel;
-  }
-
-  // Sparks follow the arc of the jump, so they show the way.
-  function addSparks(from, to, z0, z1, lift) {
-    for (const t of [.25, .5, .75])
-      g.sparks.push({ x: lerp(from, to, t) * LANE, y: .8 + lift * 4 * t * (1 - t), z: lerp(z0, z1, t) });
   }
 
   // There is always one route that can be made; extra panels are only decoration and detours.
@@ -100,44 +96,35 @@ export function start() {
         const z0 = z - v * .4;
         addPanel(g.lane, z0, len + v * .4);
         g.end = z0 + len + v * .4;
-      } else if (roll < .42 && z > 250) { // bounce pad and a long flight
-        addPanel(from, z, v * .35, { bounce: true });
-        g.lane = pick(options);
-        const z0 = z + v * .95;
-        addPanel(g.lane, z0, v * 1.05);
-        addSparks(from, g.lane, z, z + v * 1.2, 5);
-        g.end = z0 + v * 1.05;
       } else { // jump
         const gap = v * AIR * rand(.3, lerp(.45, .68, hard));
         if (Math.random() < .65) g.lane = pick(options);
         addPanel(g.lane, z + gap, len);
-        if (Math.random() < .6) addSparks(from, g.lane, z - v * .08, z + v * AIR * .9, 1.9);
         g.end = z + gap + len;
       }
       for (let i = 0; i < 2; i++) if (Math.random() < lerp(.75, .4, hard))
         addPanel(Math.round(rand(-EDGE - .49, EDGE + .49)), z + rand(0, v), v * rand(.3, .9), { main: false });
     }
     g.panels = g.panels.filter(q => q.z1 > g.z - 14);
-    g.sparks = g.sparks.filter(s => s.z > g.z - 6);
   }
 
   function reset() {
     g = {
       mode: 'run', t: 0, z: 0, x: 0, y: 0, vy: 0, lane: 0, want: 0, ground: true,
-      air: 0, buffer: 0, held: 0, heldFor: 0, squash: 0, sparksGot: 0, over: 0,
-      panels: [], sparks: [], bits: [], end: 0, camX: 0, camY: 0, roll: 0,
+      air: 0, buffer: 0, held: 0, heldFor: 0, squash: 0, over: 0, stride: 0, hold: false, climb: 0,
+      panels: [], bits: [], end: 0, camX: 0, camY: 0, roll: 0,
     };
     for (const l of [-1, 0, 1]) addPanel(l, -12, l ? 40 : 52);
     g.end = 40;
     extend();
     endEl.classList.remove('on');
     endEl.textContent = '';
-    tipEl.textContent = coarse ? 'Swipe left or right to move, tap to jump'
-                               : 'Left and right to move, space to jump';
+    tipEl.textContent = coarse ? 'Swipe left or right to move, tap to jump, hold to jump further'
+                               : 'Left and right to move, space to jump, hold it to jump further';
     tipEl.style.opacity = 1;
   }
 
-  const score = () => Math.floor(g.z / 2) + g.sparksGot * 10;
+  const score = () => Math.floor(Math.max(0, g.z) / 2);
 
   // ---------- Simulation ----------
 
@@ -151,8 +138,9 @@ export function start() {
     });
   }
 
-  function jump(power) {
-    g.vy = power;
+  function jump() {
+    g.vy = JUMP;
+    g.climb = 0;
     g.ground = false;
     g.buffer = 0;
     g.air = 1;
@@ -173,6 +161,7 @@ export function start() {
     }
     const v = speedAt(g.z);
     g.z += v * dt;
+    g.stride += v * .85 * dt;
     g.buffer -= dt;
     if (g.held && (g.heldFor += dt) > .2) { sideStep(g.held); g.heldFor = .06; }
 
@@ -186,13 +175,11 @@ export function start() {
         panel.flash = Math.max(panel.flash, .35);
       } else if ((g.air += dt) > .09) g.ground = false; // a moment of grace past the edge
     }
-    if (g.ground && panel && panel.bounce) {
-      jump(BOUNCE);
-      panel.flash = 1;
-      burst(14, g.x, .2, g.z, [255, 241, 220], 5);
-    } else if (g.ground && g.buffer > 0) jump(JUMP);
+    if (g.ground && g.buffer > 0) jump();
 
     if (!g.ground) {
+      g.climb += dt;
+      if (!g.hold && g.climb > TAP) g.vy = Math.min(g.vy, SHORT);
       g.vy -= GRAVITY * dt;
       g.y += g.vy * dt;
       if (panel && g.vy < 0 && g.y <= 0 && g.y > -.6) {
@@ -203,13 +190,6 @@ export function start() {
       }
     }
     g.squash *= Math.exp(-9 * dt);
-
-    g.sparks = g.sparks.filter(s => {
-      if (Math.abs(s.z - g.z) > 1 || Math.abs(s.x - g.x) > 1.1 || Math.abs(s.y - g.y - .6) > 1.4) return true;
-      g.sparksGot++;
-      burst(8, s.x, s.y, s.z, [255, 241, 220], 4);
-      return false;
-    });
 
     extend();
     if (g.y < -15) finish();
@@ -229,23 +209,23 @@ export function start() {
     g.camX = lerp(g.camX, g.x * .8, ease);
     g.camY = lerp(g.camY, g.y > 0 ? g.y * .35 : Math.max(g.y, -5) * .5, ease);
     g.roll = lerp(g.roll, calm ? 0 : clamp((g.want * LANE - g.x) * -.05, -.12, .12), ease);
-    if (g.mode === 'run') scoreEl.textContent = score();
+    if (g.mode === 'run') scoreEl.textContent = `${score()} m`;
     if (g.mode === 'run' && g.z > 75) tipEl.style.opacity = 0;
   }
 
   function finish() {
     g.mode = 'over';
     const total = score();
-    scoreEl.textContent = total;
+    scoreEl.textContent = `${total} m`;
     const record = total > best;
     if (record) {
       best = total;
-      try { localStorage.setItem('space-best', best); } catch {}
+      try { localStorage.setItem('space-best-distance', best); } catch {}
     }
     const title = document.createElement('strong');
     title.textContent = 'Lost in space';
     const line = document.createElement('span');
-    line.textContent = record ? `${total}, your best run yet` : `${total}, your best is ${best}`;
+    line.textContent = record ? `${total} m, your best run yet` : `${total} m, your best is ${best} m`;
     endEl.replaceChildren(title, line);
     endEl.classList.add('on');
     tipEl.textContent = coarse ? 'Tap to run again' : 'Space to run again, Esc to go back';
@@ -359,7 +339,7 @@ export function start() {
     if (q.z0 > g.z + VIEW || q.z1 < g.z - back + 1) return;
     const y = rise(q.z0);
     const fog = clamp((g.z + VIEW - q.z0) / 50, 0, 1);
-    const fill = q.bounce ? [255, 145, 66] : c[0], edge = c[1];
+    const fill = c[0], edge = c[1];
     ctx.globalAlpha = fog;
     slab(q, y, .28, rgba(fill, .22 + q.flash * .3)); // glow
 
@@ -375,33 +355,6 @@ export function start() {
     slab(q, y, 0, rgba(edge));
     slab(q, y, -.08, rgba(mix(mix(fill, c[3], .3), edge, q.flash * .55)));
     slab(q, y, -.42, rgba(mix(fill, edge, q.flash * .7)));
-    if (q.bounce) { // arrows
-      ctx.fillStyle = '#fff1dc';
-      const len = q.z1 - q.z0;
-      for (const f of [.2, .55]) {
-        const a = q.z0 + len * f, b = a + len * .28;
-        if (a < g.z - back + 1) continue;
-        ctx.beginPath();
-        for (const [x, zz] of [[-.6, a], [0, b], [.6, a], [0, a + len * .1]]) {
-          const p = project(q.x + x, y, zz); ctx.lineTo(p.x, p.y);
-        }
-        ctx.fill();
-      }
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  function drawSpark(s) {
-    if (s.z > g.z + 80) return;
-    const p = project(s.x, s.y + rise(s.z) + Math.sin(g.t * 4 + s.z) * .1, s.z), r = .24 * p.s;
-    ctx.globalAlpha = clamp((g.z + 80 - s.z) / 20, 0, 1) * .25;
-    ctx.fillStyle = '#fff1dc';
-    ctx.beginPath(); ctx.arc(p.x, p.y, r * 2.1, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha *= 4;
-    const w = r * Math.cos(g.t * 3 + s.z);
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y - r * 1.3); ctx.lineTo(p.x + w, p.y); ctx.lineTo(p.x, p.y + r * 1.3); ctx.lineTo(p.x - w, p.y);
-    ctx.fill();
     ctx.globalAlpha = 1;
   }
 
@@ -421,7 +374,7 @@ export function start() {
       ctx.fillStyle = `rgba(4,6,20,${.55 * k})`;
       ctx.beginPath(); ctx.ellipse(p.x, p.y, .72 * p.s * k, .24 * p.s * k, 0, 0, Math.PI * 2); ctx.fill();
     }
-    const stride = g.t * speedAt(g.z) * .85;
+    const stride = g.stride;
     const bob = g.ground ? Math.abs(Math.sin(stride)) * .14 : 0;
     const p = project(g.x, g.y + .82 + bob, g.z), r = .66 * p.s;
     const stretch = g.ground ? 0 : clamp(Math.abs(g.vy) * .012, 0, .2);
@@ -484,7 +437,6 @@ export function start() {
     const items = [...g.panels].sort((a, b) => b.z0 - a.z0);
     const passed = q => falling && q.z1 < g.z; // these hide you when you drop below them
     for (const q of items) if (!passed(q)) drawPanel(q, c);
-    for (const s of g.sparks) drawSpark(s);
     drawBits();
     drawBlob();
     for (const q of items) if (passed(q)) drawPanel(q, c);
@@ -493,9 +445,11 @@ export function start() {
   // ---------- Input ----------
 
   function press() { // jump, or start again
-    if (g.mode === 'run') g.buffer = .13;
+    if (g.mode === 'run') { g.buffer = .13; g.hold = true; }
     else if (g.over > .4) reset();
   }
+
+  function release() { g.hold = false; }
 
   const SIDES = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 };
   const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'];
@@ -508,21 +462,38 @@ export function start() {
     if (e.repeat) return;
     if (side) { sideStep(side); g.held = side; g.heldFor = 0; } else press();
   });
-  addEventListener('keyup', e => { if (SIDES[e.code] === g.held) g.held = 0; });
-  addEventListener('blur', () => { g.held = 0; });
+  addEventListener('keyup', e => {
+    if (SIDES[e.code] === g.held) g.held = 0;
+    if (JUMPS.includes(e.code)) release();
+  });
+  addEventListener('blur', () => { g.held = 0; release(); });
 
-  let touch = null;
-  canvas.addEventListener('pointerdown', e => { touch = { x: e.clientX, y: e.clientY, used: false }; });
+  // A finger that rests for a moment is a held jump, a quick tap is a short one, and a
+  // finger that moves is a swipe.
+  let touch = null, resting = 0;
+  canvas.addEventListener('pointerdown', e => {
+    touch = { x: e.clientX, y: e.clientY, used: false };
+    clearTimeout(resting);
+    resting = setTimeout(() => { if (touch) { touch.used = true; press(); } }, 80);
+  });
   canvas.addEventListener('pointermove', e => {
     if (!touch) return;
     const dx = e.clientX - touch.x, dy = e.clientY - touch.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 32) return;
+    const far = Math.max(Math.abs(dx), Math.abs(dy));
+    if (far > 10) clearTimeout(resting);
+    if (far < 32) return;
     if (Math.abs(dx) > Math.abs(dy)) sideStep(Math.sign(dx));
-    else if (dy < 0) press();
+    else if (dy < 0 && !g.hold) press();
     touch = { x: e.clientX, y: e.clientY, used: true };
   });
-  addEventListener('pointerup', () => { if (touch && !touch.used) press(); touch = null; });
-  addEventListener('pointercancel', () => { touch = null; });
+  const letGo = tapped => {
+    clearTimeout(resting);
+    if (touch && !touch.used && tapped) press();
+    touch = null;
+    release();
+  };
+  addEventListener('pointerup', () => letGo(true));
+  addEventListener('pointercancel', () => letGo(false));
 
   // ---------- Loop ----------
 
@@ -551,5 +522,5 @@ export function start() {
   }
   requestAnimationFrame(frame);
 
-  return { step, press, sideStep, state: () => g }; // handy for testing
+  return { step, press, release, sideStep, state: () => g }; // handy for testing
 }
