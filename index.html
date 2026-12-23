@@ -21,6 +21,10 @@
     position: fixed; left: 0; right: 0; bottom: max(1.25rem, env(safe-area-inset-bottom));
     margin: 0; padding: 0 1rem; text-align: center; font-size: 1rem; pointer-events: none;
   }
+  #secret {
+    position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0;
+    font-size: 16px; opacity: 0; pointer-events: none;
+  }
 </style>
 </head>
 <body>
@@ -30,6 +34,7 @@
   <h1>Hello there</h1>
 </main>
 <p id="hint"></p>
+<input id="secret" tabindex="-1" aria-hidden="true" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
 
 <script>
 const canvas = document.getElementById('game');
@@ -135,15 +140,45 @@ function steer(d) {
   if (d.x * last.x + d.y * last.y === 0 && queue.length < 3) queue.push(d);
 }
 
+// Cheat: typing "tim" swaps this whole page for the space game in space.js.
+const home = new AbortController();
+let typed = '', leaving = false;
+async function cheat(text) {
+  typed = text.toLowerCase().slice(-3);
+  if (typed !== 'tim' || leaving) return;
+  leaving = true;
+  try {
+    const { start } = await import('./space.js');
+    clearInterval(timer);
+    home.abort();
+    start();
+  } catch (err) {
+    console.error(err);
+    leaving = false;
+  }
+}
+// Phones have no keyboard to type on, so tapping the dinosaur brings one up.
+const secret = document.getElementById('secret');
+secret.addEventListener('input', () => cheat(secret.value));
+canvas.addEventListener('click', e => {
+  const r = document.querySelector('.dino').getBoundingClientRect();
+  if (e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom) {
+    secret.value = '';
+    secret.focus();
+  }
+});
+
 const KEYS = {
   ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
   ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }
 };
 addEventListener('keydown', e => {
-  if (!KEYS[e.key] || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key.length === 1) cheat(typed + e.key);
+  if (!KEYS[e.key]) return;
   e.preventDefault();
   if (!e.repeat) steer(KEYS[e.key]);
-});
+}, { signal: home.signal });
 
 let touch = null;
 canvas.addEventListener('pointerdown', e => { touch = { x: e.clientX, y: e.clientY }; });
@@ -154,11 +189,11 @@ canvas.addEventListener('pointermove', e => {
   steer(Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) });
   touch = { x: e.clientX, y: e.clientY };
 });
-for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { touch = null; });
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { touch = null; }, { signal: home.signal });
 
-addEventListener('resize', resize);
+addEventListener('resize', resize, { signal: home.signal });
 resize();
-setInterval(() => { step(); draw(); }, 110);
+const timer = setInterval(() => { step(); draw(); }, 110);
 </script>
 </body>
 </html>
