@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hello world</title>
+<meta name="description" content="Hello world, with a game of snake in the background.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🙂</text></svg>">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #ffd83d; color: #2b2100; }
+  body { font-family: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  main {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    pointer-events: none;
+  }
+  .smiley { font-size: clamp(5rem, 18vmin, 10rem); line-height: 1.1; }
+  h1 { margin: .1em 0 0; font-size: clamp(2.75rem, 11vmin, 7rem); line-height: 1.05; }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: max(1.25rem, env(safe-area-inset-bottom));
+    margin: 0; padding: 0 1rem; text-align: center; font-size: 1rem; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" aria-hidden="true"></canvas>
+<main>
+  <div class="smiley" role="img" aria-label="Smiley face">🙂</div>
+  <h1>Hello world</h1>
+</main>
+<p id="hint"></p>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const hint = document.getElementById('hint');
+const HELP = matchMedia('(pointer: coarse)').matches
+  ? 'Swipe to play snake' : 'Press an arrow key to play snake';
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let cell, cols, rows, snake, dir, queue, food, score;
+let mode = 'demo'; // demo: plays itself, play: visitor steers, over: visitor crashed
+
+const same = (a, b) => a.x === b.x && a.y === b.y;
+// The board wraps: leaving one edge brings the snake back on the other.
+const ahead = (p, d) => ({ x: (p.x + d.x + cols) % cols, y: (p.y + d.y + rows) % rows });
+const hits = p => snake.slice(0, -1).some(s => same(s, p));
+
+function placeFood() {
+  do food = { x: Math.floor(Math.random() * cols), y: Math.floor(Math.random() * rows) };
+  while (snake.some(s => same(s, food)));
+}
+
+function reset(newMode) {
+  mode = newMode;
+  const y = Math.floor(rows / 5);
+  snake = Array.from({ length: 5 }, (_, i) => ({ x: 5 - i, y }));
+  dir = { x: 1, y: 0 };
+  queue = [];
+  score = 0;
+  placeFood();
+  hint.textContent = mode === 'play' ? 'Score 0' : HELP;
+}
+
+function resize() {
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = innerWidth * ratio;
+  canvas.height = innerHeight * ratio;
+  cell = Math.max(20, Math.min(34, Math.min(innerWidth, innerHeight) / 20));
+  cols = Math.max(10, Math.floor(innerWidth / cell));
+  rows = Math.max(10, Math.floor(innerHeight / cell));
+  ctx.setTransform(canvas.width / cols, 0, 0, canvas.height / rows, 0, 0);
+  reset('demo');
+  draw();
+}
+
+function autopilot() {
+  const gap = (a, b, size) => Math.min(Math.abs(a - b), size - Math.abs(a - b));
+  const options = [dir, { x: dir.y, y: dir.x }, { x: -dir.y, y: -dir.x }]
+    .map(d => ({ d, p: ahead(snake[0], d) }))
+    .filter(o => !hits(o.p))
+    .sort((a, b) => gap(a.p.x, food.x, cols) + gap(a.p.y, food.y, rows)
+                  - gap(b.p.x, food.x, cols) - gap(b.p.y, food.y, rows));
+  if (options.length) dir = options[0].d;
+}
+
+function step() {
+  if (mode === 'over' || (mode === 'demo' && calm)) return;
+  if (mode === 'demo') autopilot();
+  else if (queue.length) dir = queue.shift();
+
+  const head = ahead(snake[0], dir);
+  const eats = same(head, food);
+  if (hits(head)) {
+    if (mode === 'demo') return reset('demo');
+    mode = 'over';
+    hint.textContent = `Game over, score ${score}. ${HELP} again`;
+    return;
+  }
+  snake.unshift(head);
+  if (eats) {
+    score++;
+    if (mode === 'play') hint.textContent = `Score ${score}`;
+    if (mode === 'demo' && snake.length > 40) return reset('demo');
+    placeFood();
+  } else snake.pop();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, cols, rows);
+  ctx.fillStyle = '#e5432f';
+  ctx.beginPath();
+  ctx.arc(food.x + .5, food.y + .5, .38, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#eba400';
+  for (const s of snake) ctx.fillRect(s.x + .04, s.y + .04, .92, .92);
+  // Eyes, looking where the snake is going
+  const h = snake[0];
+  ctx.fillStyle = '#2b2100';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(h.x + .5 + dir.x * .2 + dir.y * .22 * side,
+            h.y + .5 + dir.y * .2 + dir.x * .22 * side, .1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function steer(d) {
+  if (mode !== 'play') {
+    reset('play');
+    if (d.x === -1) return; // the snake starts out heading right
+  }
+  const last = queue.length ? queue[queue.length - 1] : dir;
+  if (d.x * last.x + d.y * last.y === 0 && queue.length < 3) queue.push(d);
+}
+
+const KEYS = {
+  ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }
+};
+addEventListener('keydown', e => {
+  if (!KEYS[e.key] || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  if (!e.repeat) steer(KEYS[e.key]);
+});
+
+let touch = null;
+canvas.addEventListener('pointerdown', e => { touch = { x: e.clientX, y: e.clientY }; });
+canvas.addEventListener('pointermove', e => {
+  if (!touch) return;
+  const dx = e.clientX - touch.x, dy = e.clientY - touch.y;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+  steer(Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) });
+  touch = { x: e.clientX, y: e.clientY };
+});
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { touch = null; });
+
+addEventListener('resize', resize);
+resize();
+setInterval(() => { step(); draw(); }, 110);
+</script>
+</body>
+</html>
