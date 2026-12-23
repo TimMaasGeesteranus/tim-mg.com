@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hello world</title>
-<meta name="description" content="Hello world, with a game of snake in the background.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🙂</text></svg>">
+<title>Hello there</title>
+<meta name="description" content="Hello there, with a game of snake in the background.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦕</text></svg>">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #ffd83d; color: #2b2100; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #ff9142; color: #0b1533; }
   body { font-family: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
   main {
@@ -15,7 +15,7 @@
     align-items: center; justify-content: center; text-align: center;
     pointer-events: none;
   }
-  .smiley { font-size: clamp(5rem, 18vmin, 10rem); line-height: 1.1; }
+  .dino { font-size: clamp(5rem, 18vmin, 10rem); line-height: 1.1; }
   h1 { margin: .1em 0 0; font-size: clamp(2.75rem, 11vmin, 7rem); line-height: 1.05; }
   #hint {
     position: fixed; left: 0; right: 0; bottom: max(1.25rem, env(safe-area-inset-bottom));
@@ -26,8 +26,8 @@
 <body>
 <canvas id="game" aria-hidden="true"></canvas>
 <main>
-  <div class="smiley" role="img" aria-label="Smiley face">🙂</div>
-  <h1>Hello world</h1>
+  <div class="dino" role="img" aria-label="Dinosaur">🦕</div>
+  <h1>Hello there</h1>
 </main>
 <p id="hint"></p>
 
@@ -109,15 +109,15 @@ function step() {
 
 function draw() {
   ctx.clearRect(0, 0, cols, rows);
-  ctx.fillStyle = '#e5432f';
+  ctx.fillStyle = '#fff1dc';
   ctx.beginPath();
   ctx.arc(food.x + .5, food.y + .5, .38, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#eba400';
+  ctx.fillStyle = '#2456c7';
   for (const s of snake) ctx.fillRect(s.x + .04, s.y + .04, .92, .92);
   // Eyes, looking where the snake is going
   const h = snake[0];
-  ctx.fillStyle = '#2b2100';
+  ctx.fillStyle = '#fff1dc';
   for (const side of [-1, 1]) {
     ctx.beginPath();
     ctx.arc(h.x + .5 + dir.x * .2 + dir.y * .22 * side,
