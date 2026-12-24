@@ -24,7 +24,7 @@ const PALETTES = [
   [[176, 38, 92], [255, 208, 196], [104, 22, 74], [22, 6, 30], [110, 196, 255]],
   [[104, 72, 204], [214, 226, 255], [58, 40, 128], [14, 8, 38], [126, 226, 190]],
 ].map(p => p.map(c => c.map(v => v / 255)));
-const YELLOW = [1, .8, .2], SHADE = [.8, .47, .1], DUST = [1, .945, .86];
+const ORANGE = [1, .54, .15], ORANGE_DARK = [.86, .37, .06], INK = [.09, .1, .27], WHITE = [1, 1, 1], PINK = [.98, .45, .5];
 
 const AXES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rightOf = o => AXES[o], upOf = o => AXES[(o + 1) % 4];
@@ -125,8 +125,8 @@ function extend() {
 function reset(mode) {
   g = {
     mode, t: 0, z: 0, x: 0, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
-    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, fly: 0, over: 0,
-    blocks: [], air: [], route: [], bits: [],
+    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
+    blocks: [], air: [], route: [],
     theta: 0, turn: 0, camX: 0, camY: CELL / 2 + HALF, lean: 0,
   };
   g.node = { x: 0, y: 0, o: 0, z0: -14, z1: 34 };
@@ -165,18 +165,9 @@ function shift(right, up) {
   g.y += r[1] * right + u[1] * up;
 }
 
-function burst(n, color, power) {
-  const u = upOf(g.o);
-  for (let i = 0; i < n; i++) g.bits.push({
-    x: g.x - u[0] * HALF * .7, y: g.y - u[1] * HALF * .7, z: g.z, color, life: 1, r: rand(.03, .08),
-    vx: rand(-1, 1) * power + u[0] * power * .6, vy: rand(-1, 1) * power + u[1] * power * .6, vz: speedAt(g.z) * .7 + rand(-.6, 1) * power,
-  });
-}
-
 function land(q) {
   if (!g.ground) {
     g.squash = clamp(-g.vy / 26, .15, .5);
-    burst(6, DUST, 2);
   }
   q.flash = g.ground ? Math.max(q.flash, .3) : 1;
   g.ground = true; g.vy = 0; g.late = 0; g.fallen = 0;
@@ -200,7 +191,7 @@ function step(dt) {
   const v = speedAt(g.z) * g.pace;
   g.fly += (g.mode === 'over' ? 4 : g.blocked ? 0 : v) * dt;
   if (g.mode === 'over') { g.over += dt; g.z += 3 * dt; return; }
-  if (!g.blocked) g.stride += Math.min(v, 26) * .62 * dt;
+  if (g.mode === 'run' && !g.blocked) g.stride += Math.min(v, 26) * .62 * dt;
   if (g.mode === 'ready') return;
   const before = g.z;
   g.z += v * dt;
@@ -262,7 +253,6 @@ const side = () => { const r = rightOf(g.o); return g.x * r[0] + g.y * r[1]; };
 
 function finish() {
   g.mode = 'over';
-  burst(26, YELLOW, 6);
   const total = score(), record = total > best;
   if (record) {
     best = total;
@@ -277,23 +267,12 @@ function finish() {
 }
 
 function animate(dt) { // things that only matter for looks
-  const u = upOf(g.o);
   for (const q of g.blocks) q.flash *= Math.exp(-3.5 * dt);
-  if (g.mode !== 'over' && !g.blocked && Math.random() < dt * 26) {
-    const v = speedAt(g.z);
-    g.bits.push({ x: g.x + rand(-.15, .15), y: g.y + rand(-.15, .15), z: g.z - .25, r: rand(.025, .06), color: YELLOW,
-                  life: .9, vx: rand(-.4, .4) + u[0] * .3, vy: rand(-.4, .4) + u[1] * .3, vz: g.mode === 'run' ? v * .55 : -v * .45 });
-  }
-  for (const b of g.bits) {
-    b.vx -= u[0] * 3 * dt; b.vy -= u[1] * 3 * dt;
-    b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
-    b.life -= dt * 1.6;
-  }
-  g.bits = g.bits.filter(b => b.life > 0);
   g.theta = lerp(g.theta, g.turn, 1 - Math.exp(-8 * dt));
   const ease = 1 - Math.exp(-11 * dt);
   if (g.fallen < 6) { g.camX = lerp(g.camX, g.x, ease); g.camY = lerp(g.camY, g.y, ease); }
   g.leap = lerp(g.leap, g.ground ? 0 : 1, 1 - Math.exp(-16 * dt));
+  g.facing = lerp(g.facing, g.mode === 'ready' ? 1 : 0, 1 - Math.exp(-9 * dt));
   g.lean = lerp(g.lean, clamp(g.vx * .035, -.35, .35), ease);
   if (g.mode === 'run') {
     scoreEl.textContent = `${score()} m`;
@@ -503,27 +482,6 @@ void main() {
   color = vec4(mix(uShade, uLit, smoothstep(-aa, aa, light - .02)), 1.);
 }`);
 
-const dots = program(`
-layout(location=0) in vec4 aPos; // position, radius
-layout(location=1) in vec4 aColor;
-layout(location=2) in float aSoft;
-uniform float uPixels;
-out vec4 vColor;
-out float vSoft;
-void main() {
-  gl_Position = project(aPos.xyz);
-  gl_PointSize = aPos.w * 2. * uLens.y * uPixels / max(.1, gl_Position.w);
-  vColor = aColor; vSoft = aSoft;
-}`, `
-in vec4 vColor;
-in float vSoft;
-out vec4 color;
-void main() {
-  float r = length(gl_PointCoord - .5) * 2., a = vColor.a;
-  if (vSoft > .5) { a *= pow(max(0., 1. - r), 2.); color = vec4(vColor.rgb * a, 0.); }
-  else { a *= 1. - smoothstep(.85, 1., r); color = vec4(vColor.rgb, 1.) * a; }
-}`);
-
 // Box: four long sides cut into slices so they can bend, plus the near end
 const boxMesh = [], SLICES = 14;
 for (const [nx, ny] of AXES) for (let i = 0; i < SLICES; i++) {
@@ -550,10 +508,9 @@ for (let i = 0; i < 420; i++) {
 
 const skyVao = vertexArray([[buffer([-1, -1, 3, -1, -1, 3]), [2]]]);
 const starVao = vertexArray([[buffer(starMesh), [3, 3]]]);
-const boxData = buffer(), dotData = buffer();
+const boxData = buffer();
 const boxVao = vertexArray([[buffer(boxMesh), [3, 3]], [boxData, [4, 1], true]]);
 const ballVao = vertexArray([[buffer(ballMesh), [3]]]);
-const dotVao = vertexArray([[dotData, [4, 4, 1]]]);
 
 let lens, back, high, pitch, offset, sharpest = 3;
 function resize() {
@@ -591,7 +548,7 @@ function draw() {
     uBend: [k * Math.sin(g.z / 190) * .0022, k * Math.sin(g.z / 260 + 1) * .0016], uTwist: k * Math.sin(g.z / 330) * .004,
     uFill, uEdge, uLow, uHigh, uPlanet,
     uBall: [n % 2 ? -.42 : .42, lerp(.5, .42, along), lerp(.11, .2, along), Math.min(1, .25 + along * 12, (1 - along) * 12)],
-    uStreak: calm ? .1 : speedAt(g.mode === 'over' ? 0 : g.z) * .1, uFly: g.fly, uPixels: canvas.height / 2,
+    uStreak: calm ? .1 : speedAt(g.mode === 'over' ? 0 : g.z) * .1, uFly: g.fly,
   };
 
   gl.disable(gl.DEPTH_TEST);
@@ -615,18 +572,7 @@ function draw() {
   gl.bindVertexArray(boxVao);
   gl.drawArraysInstanced(gl.TRIANGLES, 0, boxMesh.length / 6, seen.length);
 
-  const alive = g.mode !== 'over';
-  const bits = g.bits.flatMap(b => [b.x, b.y, b.z, b.r * clamp(b.life + .3, 0, 1), ...b.color, clamp(b.life, 0, 1), 0]);
-  fill(dotData, bits);
-  gl.enable(gl.BLEND);
-  gl.depthMask(false);
-  use(dots, frame);
-  gl.bindVertexArray(dotVao);
-  gl.drawArrays(gl.POINTS, 0, g.bits.length);
-  gl.depthMask(true);
-  gl.disable(gl.BLEND);
-
-  if (alive) drawFigure(frame, right, up);
+  if (g.mode !== 'over') drawFigure(frame, right, up);
 
   // Blocks close to the camera, see-through, over everything else
   gl.enable(gl.BLEND);
@@ -638,52 +584,89 @@ function draw() {
   gl.disable(gl.BLEND);
 }
 
-// The runner: a loose head, a wedge of a body and long limbs, posed from the running cycle
+// The runner: an alien with a big head on a small body, posed from the running cycle.
+// Drawn twice: first slightly fatter and inside out in dark ink, which leaves an outline.
 function drawFigure(frame, right, up) {
-  const THIGH = .32, SHIN = .33, FOOT = .034;
-  const still = g.blocked ? 1 : 0, mixIn = (run, leap, stand) => lerp(lerp(run, leap, g.leap), stand, still * (1 - g.leap));
+  const THIGH = .17, SHIN = .17, FOOT = .058;
+  const still = g.blocked || g.mode === 'ready' ? 1 : 0;
+  const pose = (run, leap, stand) => lerp(lerp(run, leap, g.leap), stand, still * (1 - g.leap));
   const legs = [0, 1].map(i => {
     const p = g.stride + i * Math.PI, side = i ? 1 : -1;
-    const hip = mixIn(.25 + .85 * Math.sin(p), i ? 1.15 : -.55, side * .06);
-    const knee = mixIn(.25 + 1.35 * Math.max(0, Math.cos(p)), i ? 1.2 : .7, .08);
+    const hip = pose(.2 + 1.05 * Math.sin(p), i ? 1.25 : -.7, 0);
+    const knee = pose(.2 + 1.5 * Math.max(0, Math.cos(p)), i ? 1 : .8, .05);
     const kneeAt = [-Math.cos(hip) * THIGH, Math.sin(hip) * THIGH];
     const footAt = [kneeAt[0] - Math.cos(hip - knee) * SHIN, kneeAt[1] + Math.sin(hip - knee) * SHIN];
-    return { side, kneeAt, footAt, swing: mixIn(-.9 * Math.sin(p), i ? -1.3 : 1.2, 0), elbow: mixIn(1.5, .7, .25) };
+    return { side, kneeAt, footAt, foot: hip - knee, swing: pose(-1.1 * Math.sin(p), i ? -1.3 : 1.3, .1), elbow: pose(1.3, .5, .3) };
   });
   const dip = 1 - clamp(g.squash, -.2, .5) * .7;
   const hips = Math.max(...legs.map(l => -l.footAt[0])) + FOOT; // the lowest foot touches the ground
-  // a: to the right, b: height above the ground, c: forward
-  const at = (a, b, c) => {
-    b *= dip;
-    a += b * g.lean;
-    b -= HALF;
+  const turn = g.facing * 2.95, cos = Math.cos(turn), sin = Math.sin(turn);
+  // x: his right, y: height above the ground, z: the way he faces
+  const at = (x, y, z) => {
+    const a = x * cos + z * sin + y * dip * g.lean, c = z * cos - x * sin, b = y * dip - HALF;
     return [g.x + right[0] * a + up[0] * b, g.y + right[1] * a + up[1] * b, g.z + c];
   };
-  gl.bindVertexArray(ballVao);
-  const part = (from, to, thickFrom, thickTo) => {
-    use(stick3d, { ...frame, uFrom: from, uTo: to, uThick: [thickFrom, thickTo], uLit: YELLOW, uShade: SHADE });
-    gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
-  };
-  const tilt = mixIn(.12, .06, 0), chest = hips + .36;
+  const parts = [];
+  const part = (from, to, thickFrom, thickTo, lit = ORANGE, shade = lit === ORANGE ? ORANGE_DARK : lit) =>
+    parts.push({ uFrom: from, uTo: to, uThick: [thickFrom, thickTo], uLit: lit, uShade: shade });
+
+  const tilt = pose(.07, .05, 0), chest = hips + .2;
+  part(at(0, hips + .03, 0), at(0, chest, tilt), .125, .095);
   for (const l of legs) {
-    const x = l.side * .05, knee = at(x, hips + l.kneeAt[0], l.kneeAt[1]);
-    part(at(x, hips, 0), knee, .036, .036);
-    part(knee, at(x, hips + l.footAt[0], l.footAt[1]), .036, FOOT);
-    const ax = l.side * .16, sh = chest - .02, a = l.swing, b = a + l.elbow;
-    const elbow = at(ax + l.side * .035, sh - Math.cos(a) * .18, tilt + Math.sin(a) * .18);
-    part(at(ax, sh, tilt), elbow, .03, .028);
-    part(elbow, at(ax + l.side * .02, sh - Math.cos(a) * .18 - Math.cos(b) * .17, tilt + Math.sin(a) * .18 + Math.sin(b) * .17), .028, .026);
+    const x = l.side * .075, knee = at(x, hips + l.kneeAt[0], l.kneeAt[1]);
+    const [fy, fz] = [hips + l.footAt[0], l.footAt[1]];
+    part(at(x, hips, 0), knee, .07, .058);
+    part(knee, at(x, fy, fz), .058, .05);
+    part(at(x, fy, fz), at(x * 1.1, fy + Math.sin(l.foot) * .1, fz + Math.cos(l.foot) * .1), .05, FOOT);
+    const wave = l.side < 0 ? g.facing : 0; // says hello on the start screen
+    const sh = chest - .01, sx = l.side * .1, a = l.swing, b = a + l.elbow, w = Math.sin(g.t * 7) * .05;
+    const elbow = [sx + l.side * lerp(.07, .13, wave), sh - lerp(Math.cos(a) * .13, .02, wave), tilt + lerp(Math.sin(a) * .13, .03, wave)];
+    const hand = [elbow[0] + l.side * lerp(.01, .06 + w, wave), elbow[1] + lerp(-Math.cos(b) * .13, .13, wave), elbow[2] + lerp(Math.sin(b) * .13, .03, wave)];
+    part(at(sx, sh, tilt), at(...elbow), .048, .04);
+    part(at(...elbow), at(...hand), .04, .055);
   }
-  part(at(0, hips, 0), at(0, chest - .09, tilt), .036, .165);
-  const head = at(0, chest + .26, tilt + .06);
-  part(head, head, .105, .105);
+
+  const hy = chest + .31 + (still ? Math.sin(g.t * 2.5) * .008 : 0), hz = tilt + .02;
+  const head = (x, y, z) => at(x, hy + y, hz + z);
+  part(head(0, -.03, 0), head(0, .03, 0), .245, .275);
+  const sway = still ? Math.sin(g.t * 2.5) * .01 : Math.sin(g.stride * 2) * .025;
+  for (const s of [-1, 1]) {
+    const tip = head(s * .2, .44 + sway, -.03 - Math.abs(sway));
+    part(head(s * .11, .25, 0), tip, .026, .022);
+    part(tip, tip, .058, .058);
+  }
+  const outlined = parts.length;
+  for (const s of [-1, 1]) {
+    part(head(s * .085, -.045, .205), head(s * .135, .055, .175), .062, .078, INK);
+    part(head(s * .15, .085, .245), head(s * .15, .085, .245), .018, .018, WHITE);
+  }
+  part(head(-.035, -.128, .228), head(.035, -.128, .228), .03, .03, INK);
+  part(head(-.012, -.137, .245), head(.012, -.137, .245), .02, .02, PINK);
+
+  gl.bindVertexArray(ballVao);
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.FRONT);
+  parts.slice(0, outlined).forEach(p => {
+    use(stick3d, { ...frame, ...p, uThick: p.uThick.map(t => t + .017), uLit: INK, uShade: INK });
+    gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
+  });
+  gl.cullFace(gl.BACK);
+  for (const p of parts) {
+    use(stick3d, { ...frame, ...p });
+    gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
+  }
+  gl.disable(gl.CULL_FACE);
 }
 
 // ---------- Input ----------
 
 function press() { // jump, or start
   if (g.mode === 'run') { g.buffer = .13; g.hold = true; }
-  else if (g.mode === 'ready' || g.over > .5) reset('run');
+  else if (g.mode === 'ready' || g.over > .5) {
+    const { facing } = g; // he turns round as he sets off
+    reset('run');
+    g.facing = facing;
+  }
 }
 function release() { g.hold = false; }
 
