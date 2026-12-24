@@ -1,7 +1,7 @@
 // Racing friends: a room behind a link, a shared countdown, and the others as see-through aliens.
 import { firebaseConfig } from './firebase-config.js';
 import { join, PLACES } from './net.js';
-import { race, COLORS, reset, go, finish, follow, score, speedAt, state } from './runner.js';
+import { race, COLORS, reset, go, finish, follow, score, speedAt, state, startTrick, doTricks } from './runner.js';
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0, O, 1 or I
 const COUNTDOWN = 5000, SEND_EVERY = .1, SILENT = 8, IDLE = 10;
@@ -170,12 +170,14 @@ function heard(all) { // where the others say they are
     const s = ((o - a.o + 5) % 4) - 1; // quarter turns since last time: -1, 0, 1 or 2
     a.turn += s * Math.PI / 2;
     Object.assign(a, { o, at, quiet: 0, toX: x, toY: y, heardZ: z, blocked: Boolean(flags & 1), ground: !(flags & 2) });
+    if (flags & 12 && !a.trick && !a.tricked) startTrick(a, flags & 4 ? 'kickflip' : 'shove');
+    a.tricked = Boolean(flags & 12); // one trick is reported several times
   }
 }
 
 const alien = k => ({
   color: Number(k), mode: 'run', t: Number(k) * 1.7, x: startAt(k), y: 1.46, z: 0, toX: startAt(k), toY: 1.46, heardZ: 0, at: 0, quiet: 0,
-  o: 0, turn: 0, theta: 0, stride: 0, leap: 0, lean: 0, squash: 0, facing: 0, ground: true, blocked: false,
+  o: 0, turn: 0, theta: 0, stride: 0, leap: 0, lean: 0, squash: 0, pitch: 0, trick: null, tricked: false, facing: 0, ground: true, blocked: false,
 });
 
 function moveOthers(dt) {
@@ -196,6 +198,8 @@ function moveOthers(dt) {
     a.y += (a.toY - a.y) * ease;
     a.theta += (a.turn - a.theta) * (1 - Math.exp(-8 * dt));
     a.leap += ((a.ground ? 0 : 1) - a.leap) * (1 - Math.exp(-16 * dt));
+    a.pitch += ((a.ground ? 0 : .15) - a.pitch) * (1 - Math.exp(-14 * dt));
+    doTricks(a, dt, false);
     if (!a.blocked) a.stride += Math.min(speedAt(a.z), 26) * .62 * dt;
     if (!players[k] || players[k].in !== current.n) others.delete(k);
   }
@@ -237,7 +241,7 @@ race.frame = dt => {
     sinceSent += dt;
     if (sinceSent >= SEND_EVERY) {
       sinceSent = 0;
-      room.send([current.n, g.z.toFixed(1), g.x.toFixed(2), g.y.toFixed(2), g.o, (g.blocked ? 1 : 0) + (g.ground ? 0 : 2), Math.round(now())].join());
+      room.send([current.n, g.z.toFixed(1), g.x.toFixed(2), g.y.toFixed(2), g.o, (g.blocked ? 1 : 0) + (g.ground ? 0 : 2) + (g.trick ? g.trick.kind === 'kickflip' ? 4 : 8 : 0), Math.round(now())].join());
     }
     // Alone and ahead of everyone who is out: that settles it
     const rest = all.filter(p => !p.mine);

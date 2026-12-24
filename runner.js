@@ -24,6 +24,7 @@ const PALETTES = [
   [[176, 38, 92], [255, 208, 196], [104, 22, 74], [22, 6, 30], [110, 196, 255]],
   [[104, 72, 204], [214, 226, 255], [58, 40, 128], [14, 8, 38], [126, 226, 190]],
 ].map(p => p.map(c => c.map(v => v / 255)));
+const GRIP = [.2, .22, .36], DECK = [.16, .85, .78], DECK_DARK = [.08, .6, .58], WHEEL = [1, .95, .86], WHEEL_DARK = [.82, .74, .62];
 const INK = [.09, .1, .27], WHITE = [1, 1, 1], PINK = [.98, .45, .5];
 
 const AXES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -143,7 +144,7 @@ export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 
   random = seeded(seed);
   g = {
     mode, t: 0, z: 0, x, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
-    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
+    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, pitch: 0, trick: null, untilTrick: 3, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
     blocks: [], air: [], route: [],
     theta: 0, turn: 0, camX: x, camY: CELL / 2 + HALF, lean: 0,
   };
@@ -251,6 +252,7 @@ function step(dt) {
   // Up and down
   if (g.ground && g.buffer > 0) {
     g.vy = JUMP; g.climb = 0; g.ground = false; g.buffer = 0; g.squash = -.35; g.fallen = 0; g.late = 1;
+    if (!g.trick && Math.random() < .5) startTrick(g);
   }
   if (g.ground) {
     shift(0, -.02);
@@ -291,6 +293,20 @@ export function finish() {
   messageEl.classList.add('on');
 }
 
+// Kickflip: the board rolls round once. Shove-it: it spins half a turn flat. On the ground he
+// adds a little hop, which is only for show.
+export function startTrick(who, kind = Math.random() < .5 ? 'kickflip' : 'shove') {
+  who.trick = { kind, t: 0, hop: who.ground };
+}
+export function doTricks(who, dt, atRandom) {
+  if (who.trick && (who.trick.t += dt / .5) >= 1) who.trick = null;
+  if (!atRandom) return;
+  who.untilTrick -= dt;
+  if (who.untilTrick > 0) return;
+  who.untilTrick = 4 + Math.random() * 7;
+  if (!who.trick && who.ground) startTrick(who);
+}
+
 function animate(dt) { // things that only matter for looks
   if (g.mode === 'watch') g.fallen = 0;
   for (const q of g.blocks) q.flash *= Math.exp(-3.5 * dt);
@@ -298,6 +314,8 @@ function animate(dt) { // things that only matter for looks
   const ease = 1 - Math.exp(-11 * dt);
   if (g.fallen < 6) { g.camX = lerp(g.camX, g.x, ease); g.camY = lerp(g.camY, g.y, ease); }
   g.leap = lerp(g.leap, g.ground ? 0 : 1, 1 - Math.exp(-16 * dt));
+  g.pitch = lerp(g.pitch, g.ground ? 0 : clamp(g.vy * .045, -.2, .5), 1 - Math.exp(-14 * dt));
+  doTricks(g, dt, g.mode === 'run' && !g.blocked);
   g.facing = lerp(g.facing, g.mode === 'ready' ? 1 : 0, 1 - Math.exp(-9 * dt));
   g.lean = lerp(g.lean, clamp(g.vx * .035, -.35, .35), ease);
   if (g.mode === 'run') {
@@ -489,14 +507,19 @@ const stick3d = program(`
 layout(location=0) in vec3 aPos;
 uniform vec3 uFrom, uTo;
 uniform vec2 uThick;
+uniform vec3 uFlatAxis; // squashed along this direction...
+uniform float uFlat;     // ...to this part of its thickness
+uniform float uFat;      // extra all round, for the outline
 out vec3 vN;
 void main() {
   vec3 y = uTo - uFrom;
   y = dot(y, y) < 1e-8 ? vec3(uUp, 0.) : normalize(y);
   vec3 x = normalize(cross(y, abs(y.z) > .9 ? vec3(uRight, 0.) : vec3(0., 0., 1.))), z = cross(x, y);
   vec3 n = x * aPos.x + y * aPos.y + z * aPos.z;
-  vN = n;
-  gl_Position = project(aPos.y > 0. ? uTo + n * uThick.y : uFrom + n * uThick.x);
+  vec3 across = uFlatAxis * dot(n, uFlatAxis);
+  vN = (n - across) * uFlat + across;
+  vec3 out_ = (n - across * (1. - uFlat)) * (aPos.y > 0. ? uThick.y : uThick.x) + normalize(vN) * uFat;
+  gl_Position = project((aPos.y > 0. ? uTo : uFrom) + out_);
 }`, `
 in vec3 vN;
 uniform vec3 uLit, uShade;
@@ -611,54 +634,71 @@ function draw() {
   gl.disable(gl.BLEND);
 }
 
-// The runner: an alien with a big head on a small body, posed from the running cycle.
+// The runner: a chubby alien standing sideways on a skateboard.
 // Drawn twice: first slightly fatter and inside out in dark ink, which leaves an outline.
 function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
   const right = [Math.cos(who.theta), Math.sin(who.theta)], up = [-right[1], right[0]];
-  const SIZE = .9, THIGH = .11, SHIN = .1, FOOT = .075;
-  const still = who.blocked || who.mode === 'ready' ? 1 : 0;
-  const pose = (run, leap, stand) => lerp(lerp(run, leap, who.leap), stand, still * (1 - who.leap));
-  const legs = [0, 1].map(i => {
-    const p = who.stride + i * Math.PI, side = i ? 1 : -1;
-    const hip = pose(.2 + 1.05 * Math.sin(p), i ? 1.25 : -.7, 0);
-    const knee = pose(.2 + 1.5 * Math.max(0, Math.cos(p)), i ? 1 : .8, .05);
-    const kneeAt = [-Math.cos(hip) * THIGH, Math.sin(hip) * THIGH];
-    const footAt = [kneeAt[0] - Math.cos(hip - knee) * SHIN, kneeAt[1] + Math.sin(hip - knee) * SHIN];
-    return { side, kneeAt, footAt, foot: hip - knee, swing: pose(-1.1 * Math.sin(p), i ? -1.3 : 1.3, .1), elbow: pose(1.3, .5, .3) };
-  });
-  const dip = 1 - clamp(who.squash, -.2, .5) * .7;
-  const hips = Math.max(...legs.map(l => -l.footAt[0])) + FOOT; // the lowest foot touches the ground
-  const turn = who.facing * 2.95, cos = Math.cos(turn), sin = Math.sin(turn);
-  // x: his right, y: height above the ground, z: the way he faces
-  const at = (x, y, z) => {
-    x *= SIZE; y *= SIZE; z *= SIZE;
-    const a = x * cos + z * sin + y * dip * who.lean, c = z * cos - x * sin, b = y * dip - HALF;
+  const SIZE = .9;
+  const still = (who.blocked || who.mode === 'ready' ? 1 : 0) * (1 - who.leap);
+  const { kind, t = 0, hop } = who.trick || {};
+  const spin = t * t * (3 - 2 * t) * Math.PI, float = who.trick ? Math.sin(t * Math.PI) : 0;
+  const flip = kind === 'kickflip' ? spin * 2 : 0, shove = kind === 'shove' ? spin : 0;
+  const lift = hop ? float * .34 : 0;
+
+  // All in units of the figure: a to the right, b above the ground, c forward
+  const put = (a, b, c) => {
+    a = (a + b * who.lean) * SIZE; b = b * SIZE - HALF; c *= SIZE;
     return [who.x + right[0] * a + up[0] * b, who.y + right[1] * a + up[1] * b, who.z + c];
   };
   const parts = [];
-  const part = (from, to, thickFrom, thickTo, lit = skin, shade = lit === skin ? skinDark : lit) =>
-    parts.push({ uFrom: from, uTo: to, uThick: [thickFrom * SIZE, thickTo * SIZE], uLit: lit, uShade: shade });
+  const part = (from, to, thickFrom, thickTo, lit = skin, shade = lit === skin ? skinDark : lit, axis = null) =>
+    parts.push({ uFrom: from, uTo: to, uThick: [thickFrom * SIZE, thickTo * SIZE], uLit: lit, uShade: shade,
+                 uFlatAxis: axis || [0, 0, 0], uFlat: axis ? .16 : 1 });
 
-  const tilt = pose(.07, .05, 0), chest = hips + .2;
+  // The board. l: towards the nose, u: up, w: across
+  const way = who.facing * 1.38, deck = .105 + lift;
+  const turned = (l, u, w, yaw = way + shove) => {
+    const u1 = u * Math.cos(flip) - w * Math.sin(flip), w1 = u * Math.sin(flip) + w * Math.cos(flip);
+    const l2 = l * Math.cos(who.pitch) - u1 * Math.sin(who.pitch), u2 = l * Math.sin(who.pitch) + u1 * Math.cos(who.pitch);
+    return [w1 * Math.cos(yaw) + l2 * Math.sin(yaw), u2, l2 * Math.cos(yaw) - w1 * Math.sin(yaw)];
+  };
+  const board = (l, u, w) => { const [a, b, c] = turned(l, u, w); return put(a, deck + b, c); };
+  const [na, nb, nc] = turned(0, 1, 0), normal = [right[0] * na + up[0] * nb, right[1] * na + up[1] * nb, nc];
+  for (const [u, lit, shade] of [[-.012, DECK, DECK_DARK], [.014, GRIP, GRIP]]) {
+    part(board(-.19, u, 0), board(.19, u, 0), .125, .125, lit, shade, normal);
+    for (const e of [-1, 1]) part(board(e * .19, u, 0), board(e * .3, u + .055, 0), .12, .1, lit, shade, normal);
+  }
+  for (const l of [-.17, .17]) for (const w of [-.085, .085]) part(board(l, -.06, w - .012), board(l, -.06, w + .012), .042, .042, WHEEL, WHEEL_DARK);
+
+  // The rider, facing sideways, with his head turned to where he is going
+  const body = lerp(1.1, 2.95, who.facing), head_ = who.facing * 2.95;
+  const at = (x, y, z, yaw = body) => put(x * Math.cos(yaw) + z * Math.sin(yaw), y, z * Math.cos(yaw) - x * Math.sin(yaw));
+  const sole = deck + .095 + float * .13, crouch = clamp(who.squash, -.1, .5) * .12 + (1 - still) * .025;
+  const hips = sole + .21 - crouch + (still ? 0 : Math.sin(who.stride * .5) * .006), chest = hips + .2 - crouch * .4;
+  const tilt = lerp(.05, 0, still);
   part(at(0, hips + .085, 0), at(0, chest, tilt), .235, .165);
-  for (const l of legs) {
-    const x = l.side * .115, knee = at(x, hips + l.kneeAt[0], l.kneeAt[1]);
-    const [fy, fz] = [hips + l.footAt[0], l.footAt[1]];
-    part(at(x, hips, 0), knee, .092, .08);
-    part(knee, at(x, fy, fz), .08, .068);
-    part(at(x, fy, fz), at(x * 1.1, fy + Math.sin(l.foot) * .08, fz + Math.cos(l.foot) * .08), .068, FOOT);
-    const wave = l.side < 0 ? who.facing : 0; // says hello on the start screen
-    const sh = chest - .01, sx = l.side * .185, a = l.swing, b = a + l.elbow, w = Math.sin(who.t * 7) * .05;
-    const elbow = [sx + l.side * lerp(.06, .1, wave), sh - lerp(Math.cos(a) * .09, .01, wave), tilt + lerp(Math.sin(a) * .09, .03, wave)];
-    const hand = [elbow[0] + l.side * lerp(.01, .06 + w, wave), elbow[1] + lerp(-Math.cos(b) * .09, .11, wave), elbow[2] + lerp(Math.sin(b) * .09, .03, wave)];
+  for (const s of [-1, 1]) {
+    const l = -s * .18, y = sole + l * Math.sin(who.pitch) * .8; // feet follow the board's slope
+    const foot = w => put(w * Math.cos(way) + l * Math.sin(way), y, l * Math.cos(way) - w * Math.sin(way));
+    const hip = at(s * .11, hips, 0), ankle = foot(0), out = at(s * .15, 0, .06 + crouch), mid = at(s * .15, 0, 0);
+    const knee = hip.map((v, i) => (v + ankle[i]) / 2 + out[i] - mid[i]);
+    part(hip, knee, .092, .085);
+    part(knee, ankle, .085, .07);
+    part(ankle, foot(.085), .07, .075);
+    // Arms out for balance, higher in the air
+    const wave = s < 0 ? who.facing : 0, w = Math.sin(who.t * 7) * .05; // says hello on the start screen
+    const high = who.leap * .1 + float * .07 + (still ? 0 : Math.sin(who.stride * .5 + s) * .015), down = still * (1 - wave);
+    const sh = chest - .01, sx = s * .185;
+    const elbow = [sx + s * lerp(.095, .05, down), sh - lerp(.045, .09, down) + high * .5, tilt + .02];
+    const hand = [elbow[0] + s * lerp(lerp(.085, .01, down), .06 + w, wave), elbow[1] + lerp(lerp(.01, -.09, down) + high, .11, wave), elbow[2] + .03];
     part(at(sx, sh, tilt), at(...elbow), .068, .062);
     part(at(...elbow), at(...hand), .062, .075);
   }
 
-  const hy = chest + .3 + (still ? Math.sin(who.t * 2.5) * .008 : 0), hz = tilt + .02;
-  const head = (x, y, z) => at(x, hy + y, hz + z);
+  const hy = chest + .3 + (still ? Math.sin(who.t * 2.5) * .008 : 0), hz = .03;
+  const head = (x, y, z) => at(x, hy + y, hz + z, head_);
   part(head(0, -.03, 0), head(0, .03, 0), .245, .275);
-  const sway = still ? Math.sin(who.t * 2.5) * .01 : Math.sin(who.stride * 2) * .025;
+  const sway = still ? Math.sin(who.t * 2.5) * .01 : Math.sin(who.stride) * .012 - who.pitch * .05;
   for (const s of [-1, 1]) {
     const tip = head(s * .2, .44 + sway, -.03 - Math.abs(sway));
     part(head(s * .11, .25, 0), tip, .026, .022);
@@ -677,12 +717,12 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
   const paint = () => {
     gl.cullFace(gl.FRONT);
     parts.slice(0, outlined).forEach(p => {
-      use(stick3d, { ...frame, ...p, uThick: p.uThick.map(t => t + .017), uLit: INK, uShade: INK, uSee: ghost ? .6 : 1 });
+      use(stick3d, { ...frame, ...p, uFat: .017, uLit: INK, uShade: INK, uSee: ghost ? .6 : 1 });
       gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
     });
     gl.cullFace(gl.BACK);
     for (const p of parts) {
-      use(stick3d, { ...frame, ...p, uSee: ghost ? .6 : 1 });
+      use(stick3d, { ...frame, ...p, uFat: 0, uSee: ghost ? .6 : 1 });
       gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
     }
   };
