@@ -24,14 +24,22 @@ const PALETTES = [
   [[176, 38, 92], [255, 208, 196], [104, 22, 74], [22, 6, 30], [110, 196, 255]],
   [[104, 72, 204], [214, 226, 255], [58, 40, 128], [14, 8, 38], [126, 226, 190]],
 ].map(p => p.map(c => c.map(v => v / 255)));
-const ORANGE = [1, .54, .15], ORANGE_DARK = [.86, .37, .06], INK = [.09, .1, .27], WHITE = [1, 1, 1], PINK = [.98, .45, .5];
+const INK = [.09, .1, .27], WHITE = [1, 1, 1], PINK = [.98, .45, .5];
 
 const AXES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rightOf = o => AXES[o], upOf = o => AXES[(o + 1) % 4];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerp = (a, b, t) => a + (b - a) * t;
-const rand = (lo, hi) => lo + Math.random() * (hi - lo);
-const pick = list => list[Math.floor(Math.random() * list.length)];
+// The same seed always gives the same course, so everyone in a race runs through the same blocks
+const seeded = seed => () => {
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+let random = Math.random;
+const rand = (lo, hi) => lo + random() * (hi - lo);
+const pick = list => list[Math.floor(random() * list.length)];
 // Keeps getting faster: about 1.7x after a minute, 3x after two, over 5x after three
 const speedAt = z => Math.min(70, 13 + Math.max(0, z) * .009);
 
@@ -41,6 +49,16 @@ const messageEl = document.getElementById('message');
 const tipEl = document.getElementById('tip');
 const coarse = matchMedia('(pointer: coarse)').matches;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Alien colours, one for each place in a race; alone you are always the first
+export const COLORS = ['#ff8a26', '#86d94a', '#ff7ab8', '#57c8ff', '#ffd43b', '#b995ff', '#f3efe6', '#f4533f'];
+const SKINS = COLORS.map(hex => {
+  const lit = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return { lit, shade: [lit[0] * .86, lit[1] * .7, lit[2] * .62] };
+});
+
+// A race plugs in here: others to draw, and what to do each frame and at the end of a run
+export const race = { on: false, color: 0, others: [], frame: null, finished: null };
 
 let g; // everything that belongs to one run
 let best = 0;
@@ -62,7 +80,7 @@ function plan(kind) {
   let node;
 
   if (kind === 'wall') { // a block standing beside the path: steer or jump against it
-    const far = g.route.length > 3 && Math.random() < .25 + hard * .4 ? 2 : 1;
+    const far = g.route.length > 3 && random() < .25 + hard * .4 ? 2 : 1;
     const z0 = Math.max(g.node.z0 + v * .15, end - v * .85), z1 = end + len;
     for (const b of [1, 2]) blocks.push(block(...at(s * far, b), z0, z1, true));
     for (const b of [1, 2]) for (const a of [0, s * (far - 1), s * (far - 2)]) clear(a, b, z0 - v * .2, z1);
@@ -76,7 +94,7 @@ function plan(kind) {
     node = { x: cx, y: cy, o, z0, z1, kind, side: s };
   } else { // jump over a gap
     const z0 = end + v * GAP * rand(.3, lerp(.45, .66, hard)), z1 = z0 + len;
-    const reach = Math.random() < .2 + hard * .4 ? 2 : 1;
+    const reach = random() < .2 + hard * .4 ? 2 : 1;
     const a = kind === 'ahead' ? 0 : pick([-reach, 0, reach]);
     blocks.push(block(...at(a, 0), z0, z1, true));
     for (let i = Math.min(a, 0); i <= Math.max(a, 0); i++)
@@ -102,7 +120,7 @@ function extend() {
     const n = g.route.length;
     let next = null;
     for (let i = 0; i < 14 && !next; i++) {
-      const roll = Math.random();
+      const roll = random();
       const kind = n === 1 ? 'ahead' : n === 2 ? 'wall' : roll < .38 ? 'wall' : roll < .55 ? 'side' : 'gap';
       const p = plan(kind);
       const ok = !p.blocks.some(b => g.air.some(c => meets(b, c)) || g.blocks.some(q => q.main && meets(b, q)))
@@ -122,18 +140,20 @@ function extend() {
   if (g.air.length > 400) g.air = g.air.filter(c => c.z1 >= gone);
 }
 
-function reset(mode) {
+export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 } = {}) {
+  random = seeded(seed);
   g = {
-    mode, t: 0, z: 0, x: 0, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
+    mode, t: 0, z: 0, x, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
     buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
     blocks: [], air: [], route: [],
-    theta: 0, turn: 0, camX: 0, camY: CELL / 2 + HALF, lean: 0,
+    theta: 0, turn: 0, camX: x, camY: CELL / 2 + HALF, lean: 0,
   };
   g.node = { x: 0, y: 0, o: 0, z0: -14, z1: 34 };
   g.route.push(g.node);
-  for (const x of [-1, 0, 1]) g.blocks.push(block(x, 0, -14, x ? 24 : 34, true));
+  for (const x of [-1, 0, 1]) g.blocks.push(block(x, 0, -14, x && !race.on ? 24 : 34, true));
   for (const x of [-1, 0, 1]) for (const y of [1, 2]) g.air.push({ x, y, z0: -14, z1: 34 });
   extend();
+  if (race.on) return;
   messageEl.classList.toggle('on', mode === 'ready');
   tipEl.textContent = (mode === 'ready' ? (coarse ? 'Tap to start\n' : 'Press space to start\n') : '') + (coarse
     ? 'Drag to steer, tap to jump, hold to jump further.\nTouch the side of a block to run on it.'
@@ -141,7 +161,16 @@ function reset(mode) {
   tipEl.style.opacity = 1;
 }
 
-const score = () => Math.floor(Math.max(0, g.z) / 2);
+export const score = () => Math.floor(Math.max(0, g.z) / 2);
+export const go = () => { g.mode = 'run'; };
+
+// Look over the shoulder of someone else in the race
+export function follow(other) {
+  g.mode = 'watch';
+  g.x = other.x; g.y = other.y; g.z = other.z;
+  g.turn = other.turn;
+  extend();
+}
 
 // ---------- Simulation ----------
 
@@ -192,7 +221,7 @@ function step(dt) {
   g.fly += (g.mode === 'over' ? 4 : g.blocked ? 0 : v) * dt;
   if (g.mode === 'over') { g.over += dt; g.z += 3 * dt; return; }
   if (g.mode === 'run' && !g.blocked) g.stride += Math.min(v, 26) * .62 * dt;
-  if (g.mode === 'ready') return;
+  if (g.mode !== 'run') return;
   const before = g.z;
   g.z += v * dt;
   g.buffer -= dt;
@@ -251,8 +280,9 @@ function step(dt) {
 
 const side = () => { const r = rightOf(g.o); return g.x * r[0] + g.y * r[1]; };
 
-function finish() {
+export function finish() {
   g.mode = 'over';
+  if (race.on) return race.finished(score());
   const total = score(), record = total > best;
   if (record) {
     best = total;
@@ -267,6 +297,7 @@ function finish() {
 }
 
 function animate(dt) { // things that only matter for looks
+  if (g.mode === 'watch') g.fallen = 0;
   for (const q of g.blocks) q.flash *= Math.exp(-3.5 * dt);
   g.theta = lerp(g.theta, g.turn, 1 - Math.exp(-8 * dt));
   const ease = 1 - Math.exp(-11 * dt);
@@ -276,7 +307,7 @@ function animate(dt) { // things that only matter for looks
   g.lean = lerp(g.lean, clamp(g.vx * .035, -.35, .35), ease);
   if (g.mode === 'run') {
     scoreEl.textContent = `${score()} m`;
-    if (g.z > 110) tipEl.style.opacity = 0;
+    if (g.z > 110 && !race.on) tipEl.style.opacity = 0;
   }
 }
 
@@ -475,11 +506,12 @@ void main() {
 }`, `
 in vec3 vN;
 uniform vec3 uLit, uShade;
+uniform float uSee;
 out vec4 color;
 void main() {
   float light = dot(normalize(vN), normalize(vec3(uUp * .8 - uRight * .55, -.35)));
   float aa = fwidth(light);
-  color = vec4(mix(uShade, uLit, smoothstep(-aa, aa, light - .02)), 1.);
+  color = vec4(mix(uShade, uLit, smoothstep(-aa, aa, light - .02)), 1.) * uSee;
 }`);
 
 // Box: four long sides cut into slices so they can bend, plus the near end
@@ -572,7 +604,8 @@ function draw() {
   gl.bindVertexArray(boxVao);
   gl.drawArraysInstanced(gl.TRIANGLES, 0, boxMesh.length / 6, seen.length);
 
-  if (g.mode !== 'over') drawFigure(frame, right, up);
+  if (g.mode === 'run' || g.mode === 'ready') drawFigure(frame, g, SKINS[race.color]);
+  for (const o of race.others) if (o.z > g.z - back + 1.5 && o.z < g.z + VIEW) drawFigure(frame, o, SKINS[o.color], true);
 
   // Blocks close to the camera, see-through, over everything else
   gl.enable(gl.BLEND);
@@ -586,28 +619,29 @@ function draw() {
 
 // The runner: an alien with a big head on a small body, posed from the running cycle.
 // Drawn twice: first slightly fatter and inside out in dark ink, which leaves an outline.
-function drawFigure(frame, right, up) {
+function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
+  const right = [Math.cos(who.theta), Math.sin(who.theta)], up = [-right[1], right[0]];
   const THIGH = .17, SHIN = .17, FOOT = .058;
-  const still = g.blocked || g.mode === 'ready' ? 1 : 0;
-  const pose = (run, leap, stand) => lerp(lerp(run, leap, g.leap), stand, still * (1 - g.leap));
+  const still = who.blocked || who.mode === 'ready' ? 1 : 0;
+  const pose = (run, leap, stand) => lerp(lerp(run, leap, who.leap), stand, still * (1 - who.leap));
   const legs = [0, 1].map(i => {
-    const p = g.stride + i * Math.PI, side = i ? 1 : -1;
+    const p = who.stride + i * Math.PI, side = i ? 1 : -1;
     const hip = pose(.2 + 1.05 * Math.sin(p), i ? 1.25 : -.7, 0);
     const knee = pose(.2 + 1.5 * Math.max(0, Math.cos(p)), i ? 1 : .8, .05);
     const kneeAt = [-Math.cos(hip) * THIGH, Math.sin(hip) * THIGH];
     const footAt = [kneeAt[0] - Math.cos(hip - knee) * SHIN, kneeAt[1] + Math.sin(hip - knee) * SHIN];
     return { side, kneeAt, footAt, foot: hip - knee, swing: pose(-1.1 * Math.sin(p), i ? -1.3 : 1.3, .1), elbow: pose(1.3, .5, .3) };
   });
-  const dip = 1 - clamp(g.squash, -.2, .5) * .7;
+  const dip = 1 - clamp(who.squash, -.2, .5) * .7;
   const hips = Math.max(...legs.map(l => -l.footAt[0])) + FOOT; // the lowest foot touches the ground
-  const turn = g.facing * 2.95, cos = Math.cos(turn), sin = Math.sin(turn);
+  const turn = who.facing * 2.95, cos = Math.cos(turn), sin = Math.sin(turn);
   // x: his right, y: height above the ground, z: the way he faces
   const at = (x, y, z) => {
-    const a = x * cos + z * sin + y * dip * g.lean, c = z * cos - x * sin, b = y * dip - HALF;
-    return [g.x + right[0] * a + up[0] * b, g.y + right[1] * a + up[1] * b, g.z + c];
+    const a = x * cos + z * sin + y * dip * who.lean, c = z * cos - x * sin, b = y * dip - HALF;
+    return [who.x + right[0] * a + up[0] * b, who.y + right[1] * a + up[1] * b, who.z + c];
   };
   const parts = [];
-  const part = (from, to, thickFrom, thickTo, lit = ORANGE, shade = lit === ORANGE ? ORANGE_DARK : lit) =>
+  const part = (from, to, thickFrom, thickTo, lit = skin, shade = lit === skin ? skinDark : lit) =>
     parts.push({ uFrom: from, uTo: to, uThick: [thickFrom, thickTo], uLit: lit, uShade: shade });
 
   const tilt = pose(.07, .05, 0), chest = hips + .2;
@@ -618,18 +652,18 @@ function drawFigure(frame, right, up) {
     part(at(x, hips, 0), knee, .07, .058);
     part(knee, at(x, fy, fz), .058, .05);
     part(at(x, fy, fz), at(x * 1.1, fy + Math.sin(l.foot) * .1, fz + Math.cos(l.foot) * .1), .05, FOOT);
-    const wave = l.side < 0 ? g.facing : 0; // says hello on the start screen
-    const sh = chest - .01, sx = l.side * .1, a = l.swing, b = a + l.elbow, w = Math.sin(g.t * 7) * .05;
+    const wave = l.side < 0 ? who.facing : 0; // says hello on the start screen
+    const sh = chest - .01, sx = l.side * .1, a = l.swing, b = a + l.elbow, w = Math.sin(who.t * 7) * .05;
     const elbow = [sx + l.side * lerp(.07, .13, wave), sh - lerp(Math.cos(a) * .13, .02, wave), tilt + lerp(Math.sin(a) * .13, .03, wave)];
     const hand = [elbow[0] + l.side * lerp(.01, .06 + w, wave), elbow[1] + lerp(-Math.cos(b) * .13, .13, wave), elbow[2] + lerp(Math.sin(b) * .13, .03, wave)];
     part(at(sx, sh, tilt), at(...elbow), .048, .04);
     part(at(...elbow), at(...hand), .04, .055);
   }
 
-  const hy = chest + .31 + (still ? Math.sin(g.t * 2.5) * .008 : 0), hz = tilt + .02;
+  const hy = chest + .31 + (still ? Math.sin(who.t * 2.5) * .008 : 0), hz = tilt + .02;
   const head = (x, y, z) => at(x, hy + y, hz + z);
   part(head(0, -.03, 0), head(0, .03, 0), .245, .275);
-  const sway = still ? Math.sin(g.t * 2.5) * .01 : Math.sin(g.stride * 2) * .025;
+  const sway = still ? Math.sin(who.t * 2.5) * .01 : Math.sin(who.stride * 2) * .025;
   for (const s of [-1, 1]) {
     const tip = head(s * .2, .44 + sway, -.03 - Math.abs(sway));
     part(head(s * .11, .25, 0), tip, .026, .022);
@@ -645,22 +679,35 @@ function drawFigure(frame, right, up) {
 
   gl.bindVertexArray(ballVao);
   gl.enable(gl.CULL_FACE);
-  gl.cullFace(gl.FRONT);
-  parts.slice(0, outlined).forEach(p => {
-    use(stick3d, { ...frame, ...p, uThick: p.uThick.map(t => t + .017), uLit: INK, uShade: INK });
-    gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
-  });
-  gl.cullFace(gl.BACK);
-  for (const p of parts) {
-    use(stick3d, { ...frame, ...p });
-    gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
-  }
+  const paint = () => {
+    gl.cullFace(gl.FRONT);
+    parts.slice(0, outlined).forEach(p => {
+      use(stick3d, { ...frame, ...p, uThick: p.uThick.map(t => t + .017), uLit: INK, uShade: INK, uSee: ghost ? .6 : 1 });
+      gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
+    });
+    gl.cullFace(gl.BACK);
+    for (const p of parts) {
+      use(stick3d, { ...frame, ...p, uSee: ghost ? .6 : 1 });
+      gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
+    }
+  };
+  if (ghost) { // others are see-through: find their nearest surface first, then tint just that
+    gl.colorMask(false, false, false, false);
+    paint();
+    gl.colorMask(true, true, true, true);
+    gl.enable(gl.BLEND);
+    gl.depthFunc(gl.LEQUAL);
+    paint();
+    gl.depthFunc(gl.LESS);
+    gl.disable(gl.BLEND);
+  } else paint();
   gl.disable(gl.CULL_FACE);
 }
 
 // ---------- Input ----------
 
 function press() { // jump, or start
+  if (race.on && g.mode !== 'run') return;
   if (g.mode === 'run') { g.buffer = .13; g.hold = true; }
   else if (g.mode === 'ready' || g.over > .5) {
     const { facing } = g; // he turns round as he sets off
@@ -673,7 +720,7 @@ function release() { g.hold = false; }
 const SIDES = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 };
 const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'];
 addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || menuOpen() || e.target.closest?.('#menu')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || menuOpen() || e.target.closest?.('#menu, #race')) return;
   const s = SIDES[e.code];
   if (!s && !JUMPS.includes(e.code)) return;
   e.preventDefault();
@@ -736,15 +783,19 @@ function frame(now) {
   const dt = clamp((now - last) / 1000, 0, .05);
   // Use the screen's full sharpness, unless the device cannot keep up
   slow = clamp(slow + (now - last > 24 && now - last < 200 ? 1 : -.5), 0, 60);
-  if (slow === 60 && sharpest > 1.5) { sharpest = Math.min(sharpest, devicePixelRatio || 1) - .5; slow = 0; resize(); }
+  if (slow === 60 && Math.min(sharpest, devicePixelRatio || 1) > 1) { sharpest = Math.max(1, Math.min(sharpest, devicePixelRatio || 1) - .5); slow = 0; resize(); }
   last = now;
-  if (menuOpen()) return requestAnimationFrame(frame); // paused
+  if (menuOpen() && !race.on) return requestAnimationFrame(frame); // paused
   for (let left = dt; left > 1e-6; left -= 1 / 120) step(Math.min(left, 1 / 120));
+  race.frame?.(dt);
   animate(dt);
   draw();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-export { step, animate, draw, press, release, reset, side, speedAt }; // handy for testing
+export { step, animate, draw, press, release, side, speedAt }; // handy for testing
 export const state = () => g;
+
+if (/^#race/.test(location.hash)) import('./race.js');
+addEventListener('hashchange', () => { if (/^#race/.test(location.hash)) import('./race.js'); });
