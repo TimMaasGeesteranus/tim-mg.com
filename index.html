@@ -24,17 +24,12 @@
   #message.on { opacity: 1; }
   h1 { margin: 0; font-size: clamp(2.5rem, 11vmin, 5.5rem); line-height: 1.1; }
   #message p { margin: .5rem 0 0; font-size: 1.2rem; }
-  #tip {
-    bottom: max(1.5rem, env(safe-area-inset-bottom)); font-size: 1.05rem; line-height: 1.5;
-    white-space: pre-line; transition: opacity .6s;
-  }
 </style>
 </head>
 <body>
 <canvas id="game" aria-label="Space running game"></canvas>
 <p class="hud" id="score"></p>
-<div class="hud on" id="message" role="status"><h1>Tim in space</h1><p></p></div>
-<p class="hud" id="tip"></p>
+<div class="hud on" id="message" role="status"><h1>Tim in space</h1><p></p><p></p></div>
 <script type="module" src="./runner.js"></script>
 </body>
 </html>

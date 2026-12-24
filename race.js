@@ -35,12 +35,11 @@ const panel = document.body.appendChild(document.createElement('section'));
 panel.id = 'race';
 const standings = document.body.appendChild(document.createElement('ol'));
 standings.id = 'standings';
-const message = document.getElementById('message'), tip = document.getElementById('tip'), scoreEl = document.getElementById('score');
+const message = document.getElementById('message'), scoreEl = document.getElementById('score');
 const say = (title, line = '') => {
-  message.classList.toggle('on', Boolean(title));
-  if (title) { message.children[0].textContent = title; message.children[1].textContent = line; }
+  message.classList.toggle('on', Boolean(title || line));
+  if (title || line) [title, line, ''].forEach((text, i) => { message.children[i].textContent = text; });
 };
-const hint = text => { tip.textContent = text; tip.style.opacity = text ? 1 : 0; };
 
 let code = /^#race=([A-HJ-NP-Z2-9]{5})$/.exec(location.hash.toUpperCase().replace('#RACE', '#race'))?.[1];
 const invited = Boolean(code);
@@ -148,7 +147,7 @@ function begin() {
   const wait = current.at - now();
   others.clear();
   if (wait < 300 - COUNTDOWN && !(phase === 'countdown' || phase === 'run')) { // already going: watch
-    if (phase === 'lobby') { reset('ready', { seed: current.seed }); phase = 'watch'; show(); say(''); hint('This race has started. You can join the next one.'); }
+    if (phase === 'lobby') { reset('ready', { seed: current.seed }); phase = 'watch'; show(); say('', 'This race has started. You can join the next one.'); }
     return;
   }
   phase = 'countdown';
@@ -156,7 +155,6 @@ function begin() {
   reset('ready', { seed: current.seed, x: startAt(place) });
   scoreEl.textContent = '';
   show();
-  hint(coarse() ? 'Drag to steer, tap to jump, hold to jump further.' : 'Arrow keys to steer, space to jump, hold it to jump further.');
   room.update({ in: current.n, out: null });
 }
 const now = () => room.now();
@@ -219,7 +217,7 @@ race.finished = d => { // you fell, stood still too long, left the page, or won
   scoreEl.textContent = `${d} m`;
   players[place] = { ...players[place], in: current.n, out: d };
   room.update({ out: d });
-  hint('');
+  say('');
 };
 
 race.frame = dt => {
@@ -232,9 +230,10 @@ race.frame = dt => {
     else { phase = 'run'; go(); say('Go!'); setTimeout(() => phase === 'run' && say(''), 700); }
   } else if (phase === 'run') {
     const all = field();
-    if (g.z > 110 && !g.blocked) hint('');
+    const warned = idle > IDLE / 2;
     idle = g.blocked ? idle + dt : 0;
-    if (idle > IDLE / 2) hint(`Keep moving! You are out in ${Math.ceil(IDLE - idle)}`);
+    if (idle > IDLE / 2) say('', `Keep moving! You are out in ${Math.ceil(IDLE - idle)}`);
+    else if (warned) say('');
     sinceSent += dt;
     if (sinceSent >= SEND_EVERY) {
       sinceSent = 0;
@@ -247,10 +246,10 @@ race.frame = dt => {
   if (phase === 'watch') {
     const running = field().filter(p => !p.out && !p.mine);
     const lead = running.map(p => others.get(p.k)).find(Boolean);
-    if (lead) { follow(lead); say('', ''); if (field().some(p => p.mine)) hint('You are out. Watching the others.'); }
+    if (lead) { follow(lead); say('', field().some(p => p.mine) ? 'You are out. Watching the others.' : 'This race has started. You can join the next one.'); }
     else if (!racing()) {
       phase = field().length ? 'results' : 'lobby';
-      hint('');
+      say('');
       listRunners();
       refresh();
       race.others = [];
@@ -268,7 +267,6 @@ addEventListener('pagehide', () => room?.leave());
 race.on = true;
 reset('ready');
 say('');
-hint('');
 scoreEl.textContent = '';
 if (firebaseConfig) welcome();
 else show(el('h2', { textContent: 'Race friends' }), el('p', { textContent: 'Racing is not switched on yet. It will be here soon.' }),

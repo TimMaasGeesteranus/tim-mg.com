@@ -46,7 +46,6 @@ const speedAt = z => Math.min(70, 13 + Math.max(0, z) * .009);
 const canvas = document.getElementById('game');
 const scoreEl = document.getElementById('score');
 const messageEl = document.getElementById('message');
-const tipEl = document.getElementById('tip');
 const coarse = matchMedia('(pointer: coarse)').matches;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -155,10 +154,7 @@ export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 
   extend();
   if (race.on) return;
   messageEl.classList.toggle('on', mode === 'ready');
-  tipEl.textContent = (mode === 'ready' ? (coarse ? 'Tap to start\n' : 'Press space to start\n') : '') + (coarse
-    ? 'Drag to steer, tap to jump, hold to jump further.\nTouch the side of a block to run on it.'
-    : 'Arrow keys to steer, space to jump, hold it to jump further.\nTouch the side of a block to run on it.');
-  tipEl.style.opacity = 1;
+  if (mode === 'ready') messageEl.children[1].textContent = coarse ? 'Tap to start' : 'Press space to start';
 }
 
 export const score = () => Math.floor(Math.max(0, g.z) / 2);
@@ -290,10 +286,9 @@ export function finish() {
   }
   scoreEl.textContent = `${total} m`;
   messageEl.children[0].textContent = 'Lost in space';
+  messageEl.children[2].textContent = coarse ? 'Tap to run again' : 'Press space to run again';
   messageEl.children[1].textContent = record ? `${total} m, your best run yet` : `${total} m, your best is ${best} m`;
   messageEl.classList.add('on');
-  tipEl.textContent = coarse ? 'Tap to run again' : 'Space to run again';
-  tipEl.style.opacity = 1;
 }
 
 function animate(dt) { // things that only matter for looks
@@ -307,7 +302,6 @@ function animate(dt) { // things that only matter for looks
   g.lean = lerp(g.lean, clamp(g.vx * .035, -.35, .35), ease);
   if (g.mode === 'run') {
     scoreEl.textContent = `${score()} m`;
-    if (g.z > 110 && !race.on) tipEl.style.opacity = 0;
   }
 }
 
@@ -315,7 +309,7 @@ function animate(dt) { // things that only matter for looks
 
 const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
 if (!gl) {
-  tipEl.textContent = 'This game needs WebGL, which this browser does not offer.';
+  messageEl.children[1].textContent = 'This game needs WebGL, which this browser does not offer.';
   throw new Error('WebGL2 not available');
 }
 
@@ -621,7 +615,7 @@ function draw() {
 // Drawn twice: first slightly fatter and inside out in dark ink, which leaves an outline.
 function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
   const right = [Math.cos(who.theta), Math.sin(who.theta)], up = [-right[1], right[0]];
-  const THIGH = .17, SHIN = .17, FOOT = .058;
+  const SIZE = .9, THIGH = .11, SHIN = .1, FOOT = .075;
   const still = who.blocked || who.mode === 'ready' ? 1 : 0;
   const pose = (run, leap, stand) => lerp(lerp(run, leap, who.leap), stand, still * (1 - who.leap));
   const legs = [0, 1].map(i => {
@@ -637,30 +631,31 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
   const turn = who.facing * 2.95, cos = Math.cos(turn), sin = Math.sin(turn);
   // x: his right, y: height above the ground, z: the way he faces
   const at = (x, y, z) => {
+    x *= SIZE; y *= SIZE; z *= SIZE;
     const a = x * cos + z * sin + y * dip * who.lean, c = z * cos - x * sin, b = y * dip - HALF;
     return [who.x + right[0] * a + up[0] * b, who.y + right[1] * a + up[1] * b, who.z + c];
   };
   const parts = [];
   const part = (from, to, thickFrom, thickTo, lit = skin, shade = lit === skin ? skinDark : lit) =>
-    parts.push({ uFrom: from, uTo: to, uThick: [thickFrom, thickTo], uLit: lit, uShade: shade });
+    parts.push({ uFrom: from, uTo: to, uThick: [thickFrom * SIZE, thickTo * SIZE], uLit: lit, uShade: shade });
 
   const tilt = pose(.07, .05, 0), chest = hips + .2;
-  part(at(0, hips + .03, 0), at(0, chest, tilt), .125, .095);
+  part(at(0, hips + .085, 0), at(0, chest, tilt), .235, .165);
   for (const l of legs) {
-    const x = l.side * .075, knee = at(x, hips + l.kneeAt[0], l.kneeAt[1]);
+    const x = l.side * .115, knee = at(x, hips + l.kneeAt[0], l.kneeAt[1]);
     const [fy, fz] = [hips + l.footAt[0], l.footAt[1]];
-    part(at(x, hips, 0), knee, .07, .058);
-    part(knee, at(x, fy, fz), .058, .05);
-    part(at(x, fy, fz), at(x * 1.1, fy + Math.sin(l.foot) * .1, fz + Math.cos(l.foot) * .1), .05, FOOT);
+    part(at(x, hips, 0), knee, .092, .08);
+    part(knee, at(x, fy, fz), .08, .068);
+    part(at(x, fy, fz), at(x * 1.1, fy + Math.sin(l.foot) * .08, fz + Math.cos(l.foot) * .08), .068, FOOT);
     const wave = l.side < 0 ? who.facing : 0; // says hello on the start screen
-    const sh = chest - .01, sx = l.side * .1, a = l.swing, b = a + l.elbow, w = Math.sin(who.t * 7) * .05;
-    const elbow = [sx + l.side * lerp(.07, .13, wave), sh - lerp(Math.cos(a) * .13, .02, wave), tilt + lerp(Math.sin(a) * .13, .03, wave)];
-    const hand = [elbow[0] + l.side * lerp(.01, .06 + w, wave), elbow[1] + lerp(-Math.cos(b) * .13, .13, wave), elbow[2] + lerp(Math.sin(b) * .13, .03, wave)];
-    part(at(sx, sh, tilt), at(...elbow), .048, .04);
-    part(at(...elbow), at(...hand), .04, .055);
+    const sh = chest - .01, sx = l.side * .185, a = l.swing, b = a + l.elbow, w = Math.sin(who.t * 7) * .05;
+    const elbow = [sx + l.side * lerp(.06, .1, wave), sh - lerp(Math.cos(a) * .09, .01, wave), tilt + lerp(Math.sin(a) * .09, .03, wave)];
+    const hand = [elbow[0] + l.side * lerp(.01, .06 + w, wave), elbow[1] + lerp(-Math.cos(b) * .09, .11, wave), elbow[2] + lerp(Math.sin(b) * .09, .03, wave)];
+    part(at(sx, sh, tilt), at(...elbow), .068, .062);
+    part(at(...elbow), at(...hand), .062, .075);
   }
 
-  const hy = chest + .31 + (still ? Math.sin(who.t * 2.5) * .008 : 0), hz = tilt + .02;
+  const hy = chest + .3 + (still ? Math.sin(who.t * 2.5) * .008 : 0), hz = tilt + .02;
   const head = (x, y, z) => at(x, hy + y, hz + z);
   part(head(0, -.03, 0), head(0, .03, 0), .245, .275);
   const sway = still ? Math.sin(who.t * 2.5) * .01 : Math.sin(who.stride * 2) * .025;
