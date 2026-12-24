@@ -58,10 +58,11 @@ const SKINS = COLORS.map(hex => {
   return { lit, shade: [lit[0] * .86, lit[1] * .7, lit[2] * .62] };
 });
 
-// A race plugs in here: others to draw, and what to do each frame and at the end of a run
 // The leaderboard plugs in here. busy: it is asking for a name, so a stray tap must not restart
 export const solo = { busy: false, started: null, finished: null };
-export const race = { on: false, color: 0, others: [], frame: null, finished: null };
+// A race plugs in here: others to draw, and what to do each frame and at the end of a run.
+// views is for two players on one screen: [{ state, color, score }], left half first.
+export const race = { on: false, color: 0, others: [], frame: null, finished: null, views: null, start: null };
 
 let g; // everything that belongs to one run
 let best = 0;
@@ -119,6 +120,7 @@ function commit({ node, blocks, air }) {
 
 // There is always a route that can be made; other blocks are scenery, detours and lucky saves.
 function extend() {
+  random = g.random;
   while (g.node.z1 < g.z + VIEW + 60) {
     const n = g.route.length;
     let next = null;
@@ -144,8 +146,8 @@ function extend() {
 }
 
 export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 } = {}) {
-  random = seeded(seed);
   g = {
+    random: seeded(seed),
     mode, t: 0, z: 0, x, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
     buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, pitch: 0, trick: null, special: null, untilTrick: 3, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
     blocks: [], air: [], route: [],
@@ -161,6 +163,7 @@ export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 
   if (mode === 'ready') messageEl.children[1].textContent = coarse ? 'Tap to start' : 'Press space to start';
 }
 
+export const play = who => { g = who; }; // everything below acts on this runner
 export const score = () => Math.floor(Math.max(0, g.z) / 2);
 export const go = () => { g.mode = 'run'; };
 
@@ -331,9 +334,7 @@ function animate(dt) { // things that only matter for looks
   doTricks(g, dt, g.mode === 'run' && !g.blocked);
   g.facing = lerp(g.facing, g.mode === 'ready' ? 1 : 0, 1 - Math.exp(-9 * dt));
   g.lean = lerp(g.lean, clamp(g.vx * .035, -.35, .35), ease);
-  if (g.mode === 'run') {
-    scoreEl.textContent = `${score()} m`;
-  }
+  if (g.mode === 'run') (race.views?.find(v => v.state === g)?.score || scoreEl).textContent = `${score()} m`;
 }
 
 // ---------- Drawing ----------
@@ -575,9 +576,10 @@ const boxVao = vertexArray([[buffer(boxMesh), [3, 3]], [boxData, [4, 1], true]])
 const ballVao = vertexArray([[buffer(ballMesh), [3]]]);
 
 let lens, back, high, pitch, offset, sharpest = 3;
-function resize() {
-  const ratio = Math.min(devicePixelRatio || 1, sharpest), W = innerWidth, H = innerHeight;
-  canvas.width = Math.round(W * ratio);
+export function resize() {
+  const ratio = Math.min(devicePixelRatio || 1, sharpest), H = innerHeight;
+  const W = innerWidth / (race.views?.length || 1); // of one player's view
+  canvas.width = Math.round(innerWidth * ratio);
   canvas.height = Math.round(H * ratio);
   gl.viewport(0, 0, canvas.width, canvas.height);
   const tall = H > W;
@@ -634,8 +636,9 @@ function draw() {
   gl.bindVertexArray(boxVao);
   gl.drawArraysInstanced(gl.TRIANGLES, 0, boxMesh.length / 6, seen.length);
 
-  if (g.mode === 'run' || g.mode === 'ready') drawFigure(frame, g, SKINS[race.color]);
-  for (const o of race.others) if (o.z > g.z - back + 1.5 && o.z < g.z + VIEW) drawFigure(frame, o, SKINS[o.color], true);
+  if (g.mode === 'run' || g.mode === 'ready') drawFigure(frame, g, SKINS[race.views?.find(v => v.state === g).color ?? race.color]);
+  const others = race.views ? race.views.filter(v => v.state !== g && /run|ready/.test(v.state.mode)).map(v => Object.assign(v.state, { color: v.color })) : race.others;
+  for (const o of others) if (o.z > g.z - back + 1.5 && o.z < g.z + VIEW) drawFigure(frame, o, SKINS[o.color], true);
 
   // Blocks close to the camera, see-through, over everything else
   gl.enable(gl.BLEND);
@@ -779,26 +782,36 @@ function release() { g.hold = false; }
 
 const SIDES = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 };
 const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'];
+// With two players the left one has WASD and the right one the arrow keys; the rest starts a race
+function takeTurn(code) {
+  if (!race.views) return true;
+  const n = code.startsWith('Arrow') ? 1 : /^Key[WASD]$/.test(code) ? 0 : -1;
+  if (n >= 0) play(race.views[n].state);
+  return n >= 0;
+}
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || menuOpen() || e.target.closest?.('#menu, .panel')) return;
   const s = SIDES[e.code], down = e.code === 'ArrowDown' || e.code === 'KeyS';
   if (!s && !down && !JUMPS.includes(e.code)) return;
   e.preventDefault();
   if (e.repeat) return;
+  if (!takeTurn(e.code)) return race.start();
   if (down) return trySpecial('back');
   if (s) { g.steer = s; g.turned = 0; g.aim = null; } else press();
 });
 addEventListener('keyup', e => {
+  if (!takeTurn(e.code)) return;
   if (SIDES[e.code] === g.steer) g.steer = 0;
   if (JUMPS.includes(e.code)) release();
 });
-addEventListener('blur', () => { g.steer = 0; release(); });
+addEventListener('blur', () => { for (const who of race.views?.map(v => v.state) || [g]) { who.steer = 0; who.hold = false; } });
 
 // Touch: dragging moves the runner along with your finger. A quick tap is a short jump, a finger
 // that rests is a long one. While dragging, flick up or tap with a second finger to jump.
 // In the air, another tap is a 360 and a swipe down is a backflip.
 let finger = null, jumper = null, resting = 0;
 canvas.addEventListener('pointerdown', e => {
+  if (race.views) return race.start();
   if (g.mode !== 'run') return press();
   if (finger) { jumper = e.pointerId; press(); return; }
   finger = { id: e.pointerId, x: e.clientX, top: e.clientY, peak: e.clientY, drag: false, used: false };
@@ -847,6 +860,15 @@ addEventListener('resize', resize);
 resize();
 reset('ready');
 
+function drawViews() {
+  const wide = canvas.width / race.views.length;
+  race.views.forEach((v, i) => {
+    play(v.state);
+    gl.viewport(Math.round(i * wide), 0, Math.round(wide), canvas.height);
+    draw();
+  });
+}
+
 let last = performance.now(), slow = 0;
 function frame(now) {
   const dt = clamp((now - last) / 1000, 0, .05);
@@ -854,20 +876,29 @@ function frame(now) {
   slow = clamp(slow + (now - last > 24 && now - last < 200 ? 1 : -.5), 0, 60);
   if (slow === 60 && Math.min(sharpest, devicePixelRatio || 1) > 1) { sharpest = Math.max(1, Math.min(sharpest, devicePixelRatio || 1) - .5); slow = 0; resize(); }
   last = now;
-  if (menuOpen() && !race.on) return requestAnimationFrame(frame); // paused
-  for (let left = dt; left > 1e-6; left -= 1 / 120) step(Math.min(left, 1 / 120));
-  race.frame?.(dt);
-  animate(dt);
-  draw();
+  if (menuOpen() && (!race.on || race.views)) return requestAnimationFrame(frame); // paused
+  const move = () => { for (let left = dt; left > 1e-6; left -= 1 / 120) step(Math.min(left, 1 / 120)); };
+  if (race.views) {
+    for (const v of race.views) { play(v.state); move(); }
+    race.frame(dt);
+    for (const v of race.views) { play(v.state); animate(dt); }
+    drawViews();
+  } else {
+    move();
+    race.frame?.(dt);
+    animate(dt);
+    draw();
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-export { step, animate, draw, press, release, side, speedAt }; // handy for testing
+export { step, animate, draw, drawViews, press, release, side, speedAt }; // handy for testing
 export const state = () => g;
 
 const visit = () => {
   if (/^#race/.test(location.hash)) import('./race.js');
+  else if (location.hash === '#duo') import('./duo.js');
   else if (firebaseConfig && !race.on) import('./board.js').then(board => { if (location.hash === '#top') board.open(); });
 };
 addEventListener('hashchange', visit);

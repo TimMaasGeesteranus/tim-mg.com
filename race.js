@@ -81,7 +81,7 @@ async function sit(chosen) {
 
 async function share(e) {
   const url = location.href, b = e.currentTarget;
-  if (navigator.share && coarse()) return navigator.share({ title: 'Race me through space', url }).catch(() => {});
+  if (navigator.share && coarse()) return navigator.share({ title: 'Space Runner: race me!', url }).catch(() => {});
   try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { prompt('Copy this link', url); }
   setTimeout(() => { b.textContent = 'Share the link'; }, 2000);
 }

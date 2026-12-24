@@ -3,8 +3,9 @@ import { firebaseConfig } from './firebase-config.js';
 
 const GAMES = [
   { name: 'Play alone', note: 'How far can you get?', page: './' },
+  { name: 'Two players', note: 'One keyboard, split screen', page: './#duo' },
   firebaseConfig
-    ? { name: 'Race friends', note: 'Same course, same time', page: './#race' }
+    ? { name: 'Race friends', note: 'Online, everyone on their own device', page: './#race' }
     : { name: 'Race friends', note: 'Coming soon' },
   ...(firebaseConfig ? [{ name: 'Leaderboard', note: 'The all-time top ten', page: './#top' }] : []),
 ];
@@ -24,7 +25,7 @@ document.head.appendChild(document.createElement('style')).textContent = `
   #menu :focus-visible { outline: 3px solid #ff9142; outline-offset: 2px; }
   #menu a[aria-current]:focus-visible { outline-color: #fff1dc; }`;
 
-const here = /puzzle(\.html)?$/.test(location.pathname) ? -1 : location.hash.startsWith('#race') ? 1 : 0;
+const here = /puzzle(\.html)?$/.test(location.pathname) ? -1 : GAMES.findIndex(game => game.page === `./${/^#(race|duo)/.exec(location.hash)?.[0] || ''}`);
 const nav = document.createElement('nav');
 nav.id = 'menu';
 nav.innerHTML = `
@@ -48,19 +49,21 @@ button.addEventListener('click', () => {
 list.addEventListener('click', e => {
   const link = e.target.closest('a');
   if (!link?.href) return;
-  const to = link.getAttribute('href'), inRace = location.hash.startsWith('#race');
-  if (link.hasAttribute('aria-current') && to !== './#top') e.preventDefault();
-  else if (inRace || to === './' && location.hash) { // leaving a race, or starting over: load afresh
+  const to = link.getAttribute('href');
+  if (to === './#top' && !/^#(race|duo)/.test(location.hash)) {
+    if (location.hash === '#top') dispatchEvent(new Event('hashchange')); // open it again
+  } else {
     e.preventDefault();
-    history.replaceState(null, '', to === './' ? location.pathname : to);
-    location.reload();
-    return;
-  } else if (to === location.hash.replace('#', './#')) dispatchEvent(new Event('hashchange')); // open it again
-  if (to !== './#top') for (const a of list.querySelectorAll('a')) a.toggleAttribute('aria-current', a === link);
+    if (!link.hasAttribute('aria-current')) { // another way to play: load it afresh
+      history.replaceState(null, '', to === './' ? location.pathname : to);
+      location.reload();
+      return;
+    }
+  }
   toggle(false);
   link.blur();
 });
 addEventListener('pointerdown', e => {
   if (menuOpen() && !nav.contains(e.target)) { e.stopPropagation(); toggle(false); button.blur(); }
 }, true);
-addEventListener('keydown', e => { if (e.key === 'Escape' && menuOpen()) { toggle(false); button.focus(); } });
+addEventListener('keydown', e => { if (e.key === 'Escape' && menuOpen()) { toggle(false); button.blur(); } });
