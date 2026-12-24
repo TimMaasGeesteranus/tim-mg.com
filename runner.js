@@ -149,7 +149,7 @@ export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 
   g = {
     random: seeded(seed),
     mode, t: 0, z: 0, x, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
-    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, pitch: 0, trick: null, special: null, untilTrick: 3, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
+    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, pitch: 0, trick: null, special: null, untilTrick: 3, keys: { '-1': false, 1: false }, both: 0, grabFor: 0, grab: 0, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
     blocks: [], air: [], route: [],
     theta: 0, turn: 0, camX: x, camY: CELL / 2 + HALF, lean: 0,
   };
@@ -243,7 +243,7 @@ function step(dt) {
 
   // Sideways, always gliding
   if (g.turned && g.steer !== g.turned) g.turned = 0;
-  let want = g.turned ? 0 : g.steer * SLIDE;
+  let want = g.turned || g.both > .05 && !g.ground ? 0 : g.steer * SLIDE; // both keys: straight on
   if (g.aim !== null) want = clamp((g.aim - side()) * 16, -SLIDE * 1.5, SLIDE * 1.5);
   g.vx = lerp(g.vx, want, 1 - Math.exp(-(g.aim !== null ? 30 : 13) * dt));
   shift(g.vx * dt, 0);
@@ -315,7 +315,11 @@ function trySpecial(kind) {
 }
 export function doTricks(who, dt, atRandom) {
   if (who.special && (who.special.t += dt / (who.special.kind === 'back' ? .62 : .5) * (who.ground ? 2.5 : 1)) >= 1) who.special = null;
-  if (who.trick && (who.trick.t += dt / .5) >= 1) who.trick = null;
+  // Reaching for the board: a flip already under way is finished first, but quicker
+  const reach = who.grabFor > 0 && !who.ground;
+  if (who.trick && (who.trick.t += dt / .5 * (reach ? 2.5 : 1)) >= 1) who.trick = null;
+  who.grabFor = who.ground ? 0 : who.grabFor - dt;
+  who.grab = lerp(who.grab, reach && !who.trick ? 1 : 0, 1 - Math.exp(-15 * dt));
   if (!atRandom) return;
   who.untilTrick -= dt;
   if (who.untilTrick > 0) return;
@@ -331,6 +335,9 @@ function animate(dt) { // things that only matter for looks
   if (g.fallen < 6) { g.camX = lerp(g.camX, g.x, ease); g.camY = lerp(g.camY, g.y, ease); }
   g.leap = lerp(g.leap, g.ground ? 0 : 1, 1 - Math.exp(-16 * dt));
   g.pitch = lerp(g.pitch, g.ground ? 0 : clamp(g.vy * .045, -.2, .5), 1 - Math.exp(-14 * dt));
+  // Left and right together in the air: grab the board, for as long as both are held
+  g.both = g.keys[-1] && g.keys[1] ? g.both + dt : 0;
+  if (g.both > .05 && !g.ground && g.mode === 'run') g.grabFor = Math.max(g.grabFor, .25);
   doTricks(g, dt, g.mode === 'run' && !g.blocked);
   g.facing = lerp(g.facing, g.mode === 'ready' ? 1 : 0, 1 - Math.exp(-9 * dt));
   g.lean = lerp(g.lean, clamp(g.vx * .035, -.35, .35), ease);
@@ -656,6 +663,7 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
   const right = [Math.cos(who.theta), Math.sin(who.theta)], up = [-right[1], right[0]];
   const SIZE = .9;
   const still = (who.blocked || who.mode === 'ready' ? 1 : 0) * (1 - who.leap);
+  const grab = who.grab * (1 - still);
   const { kind, t = 0, hop } = who.trick || {};
   const spin = t * t * (3 - 2 * t) * Math.PI, float = who.trick ? Math.sin(t * Math.PI) : 0;
   const flip = kind === 'kickflip' ? spin * 2 : 0, shove = kind === 'shove' ? spin : 0;
@@ -663,13 +671,14 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
 
   // All in units of the figure: a to the right, b above the ground, c forward
   const big = who.special, turn = big ? big.t * big.t * (3 - 2 * big.t) * Math.PI * 2 : 0;
-  const round = big?.kind === 'spin' ? turn : 0, back_ = big?.kind === 'back' ? turn : 0, MIDDLE = .6;
+  const round = (big?.kind === 'spin' ? turn : 0) + grab * 1.75, // he swings side-on for a grab
+        back_ = big?.kind === 'back' ? turn : 0, MIDDLE = .6;
   const whirl = (a, b, c) => { // the whole figure at once
     const b1 = b * Math.cos(back_) + c * Math.sin(back_), c1 = c * Math.cos(back_) - b * Math.sin(back_);
     return [a * Math.cos(round) + c1 * Math.sin(round), b1, c1 * Math.cos(round) - a * Math.sin(round)];
   };
   const put = (a, b, c) => {
-    if (big) { [a, b, c] = whirl(a, b - MIDDLE, c); b += MIDDLE; }
+    if (big || grab) { [a, b, c] = whirl(a, b - MIDDLE, c); b += MIDDLE; }
     a = (a + b * who.lean) * SIZE; b = b * SIZE - HALF; c *= SIZE;
     return [who.x + right[0] * a + up[0] * b, who.y + right[1] * a + up[1] * b, who.z + c];
   };
@@ -681,7 +690,7 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
   // The board. l: towards the nose, u: up, w: across
   const way = who.facing * 1.38, deck = .105 + lift;
   const turned = (l, u, w, yaw = way + shove) => {
-    const u1 = u * Math.cos(flip) - w * Math.sin(flip), w1 = u * Math.sin(flip) + w * Math.cos(flip);
+    const roll = flip + grab * .55, u1 = u * Math.cos(roll) - w * Math.sin(roll), w1 = u * Math.sin(roll) + w * Math.cos(roll);
     const l2 = l * Math.cos(who.pitch) - u1 * Math.sin(who.pitch), u2 = l * Math.sin(who.pitch) + u1 * Math.cos(who.pitch);
     return [w1 * Math.cos(yaw) + l2 * Math.sin(yaw), u2, l2 * Math.cos(yaw) - w1 * Math.sin(yaw)];
   };
@@ -694,11 +703,11 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
   for (const l of [-.17, .17]) for (const w of [-.085, .085]) part(board(l, -.06, w - .012), board(l, -.06, w + .012), .042, .042, WHEEL, WHEEL_DARK);
 
   // The rider, facing sideways, with his head turned to where he is going
-  const body = lerp(1.1, 2.95, who.facing), head_ = who.facing * 2.95;
+  const body = lerp(1.1, 2.95, who.facing), head_ = who.facing * 2.95 + grab * .75;
   const at = (x, y, z, yaw = body) => put(x * Math.cos(yaw) + z * Math.sin(yaw), y, z * Math.cos(yaw) - x * Math.sin(yaw));
-  const sole = deck + .095 + float * .13, crouch = clamp(who.squash, -.1, .5) * .12 + (1 - still) * .025;
-  const hips = sole + .21 - crouch + (still ? 0 : Math.sin(who.stride * .5) * .006), chest = hips + .2 - crouch * .4;
-  const tilt = lerp(.05, 0, still);
+  const sole = deck + .095 + float * .13, crouch = clamp(who.squash, -.1, .5) * .12 + (1 - still) * .025 + grab * .08;
+  const hips = sole + .21 - crouch + (still ? 0 : Math.sin(who.stride * .5) * .006), chest = hips + .2 - crouch * .4 - grab * .03;
+  const tilt = lerp(.05, 0, still) + grab * .09;
   part(at(0, hips + .055, 0), at(0, chest, tilt), .19, .145);
   for (const s of [-1, 1]) {
     const l = -s * .18, y = sole + l * Math.sin(who.pitch) * .8; // feet follow the board's slope
@@ -714,11 +723,21 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
     const sh = chest - .01, sx = s * .155;
     const elbow = [sx + s * lerp(.095, .05, down), sh - lerp(.045, .09, down) + high * .5, tilt + .02];
     const hand = [elbow[0] + s * lerp(lerp(.085, .01, down), .06 + w, wave), elbow[1] + lerp(lerp(.01, -.09, down) + high, .11, wave), elbow[2] + .03];
-    part(at(sx, sh, tilt), at(...elbow), .056, .052);
-    part(at(...elbow), at(...hand), .052, .068);
+    let bend = at(...elbow), palm = at(...hand);
+    if (s > 0 && grab > .01) { // the back hand reaches down for the edge of the board
+      const edge = board(-.03, .02, .15), out = at(.2, sh - .16, tilt + .2);
+      palm = palm.map((v, i) => lerp(v, edge[i], grab));
+      bend = bend.map((v, i) => lerp(v, out[i], grab));
+    } else if (grab > .01) { // and the other one flies up
+      const high_ = at(sx - .15, sh + .06, tilt), top = at(sx - .26, sh + .24, tilt);
+      bend = bend.map((v, i) => lerp(v, high_[i], grab));
+      palm = palm.map((v, i) => lerp(v, top[i], grab));
+    }
+    part(at(sx, sh, tilt), bend, .056, .052);
+    part(bend, palm, .052, .068);
   }
 
-  const hy = chest + .3 + (still ? Math.sin(who.t * 2.5) * .008 : 0), hz = .03;
+  const hy = chest + .3 + (still ? Math.sin(who.t * 2.5) * .008 : 0), hz = .03 + grab * .05;
   const head = (x, y, z) => at(x, hy + y, hz + z, head_);
   part(head(0, -.03, 0), head(0, .03, 0), .245, .275);
   const sway = still ? Math.sin(who.t * 2.5) * .01 : Math.sin(who.stride) * .012 - who.pitch * .05;
@@ -797,18 +816,20 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   if (!takeTurn(e.code)) return race.start();
   if (down) return trySpecial('back');
-  if (s) { g.steer = s; g.turned = 0; g.aim = null; } else press();
+  if (s) { g.keys[s] = true; g.steer = s; g.turned = 0; g.aim = null; } else press();
 });
 addEventListener('keyup', e => {
   if (!takeTurn(e.code)) return;
-  if (SIDES[e.code] === g.steer) g.steer = 0;
+  const s = SIDES[e.code];
+  if (s) g.keys[s] = false;
+  if (s && s === g.steer) g.steer = g.keys[-s] ? -s : 0; // the other one may still be held
   if (JUMPS.includes(e.code)) release();
 });
-addEventListener('blur', () => { for (const who of race.views?.map(v => v.state) || [g]) { who.steer = 0; who.hold = false; } });
+addEventListener('blur', () => { for (const who of race.views?.map(v => v.state) || [g]) { who.steer = 0; who.hold = false; who.keys = { '-1': false, 1: false }; } });
 
 // Touch: dragging moves the runner along with your finger. A quick tap is a short jump, a finger
 // that rests is a long one. While dragging, flick up or tap with a second finger to jump.
-// In the air, another tap is a 360 and a swipe down is a backflip.
+// In the air, another tap is a 360 a swipe down is a backflip and a swipe up a board grab.
 let finger = null, jumper = null, resting = 0;
 canvas.addEventListener('pointerdown', e => {
   if (race.views) return race.start();
@@ -837,7 +858,8 @@ addEventListener('pointermove', e => {
   if (e.clientY > finger.top) { if (e.clientY > finger.top + 12 && jumper === null) release(); finger.top = e.clientY; }
   else if (e.clientY < finger.top - 34) {
     clearTimeout(resting);
-    if (!g.hold || g.ground) press();
+    if (g.ground || !g.hold && g.vy <= -9) { press(); finger.jumped = true; }
+    else if (!finger.jumped) g.grabFor = .5; // up while in the air, not the flick that jumped: a board grab
     finger.used = true;
     finger.top = e.clientY;
   }

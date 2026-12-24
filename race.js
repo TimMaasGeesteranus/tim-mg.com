@@ -155,13 +155,14 @@ function heard(all) { // where the others say they are
     if (flags & 12 && !a.trick && !a.tricked) startTrick(a, flags & 4 ? 'kickflip' : 'shove');
     if (flags & 48 && !a.special && !a.whirled) startSpecial(a, flags & 16 ? 'spin' : 'back');
     a.whirled = Boolean(flags & 48);
+    if (flags & 64) a.grabFor = .25;
     a.tricked = Boolean(flags & 12); // one trick is reported several times
   }
 }
 
 const alien = k => ({
   color: Number(k), mode: 'run', t: Number(k) * 1.7, x: startAt(k), y: 1.46, z: 0, toX: startAt(k), toY: 1.46, heardZ: 0, at: 0, quiet: 0,
-  o: 0, turn: 0, theta: 0, stride: 0, leap: 0, lean: 0, squash: 0, pitch: 0, trick: null, tricked: false, special: null, whirled: false, facing: 0, ground: true, blocked: false,
+  o: 0, turn: 0, theta: 0, stride: 0, leap: 0, lean: 0, squash: 0, pitch: 0, trick: null, tricked: false, special: null, whirled: false, grab: 0, grabFor: 0, facing: 0, ground: true, blocked: false,
 });
 
 function moveOthers(dt) {
@@ -225,7 +226,7 @@ race.frame = dt => {
     sinceSent += dt;
     if (sinceSent >= SEND_EVERY) {
       sinceSent = 0;
-      room.send([current.n, g.z.toFixed(1), g.x.toFixed(2), g.y.toFixed(2), g.o, (g.blocked ? 1 : 0) + (g.ground ? 0 : 2) + (g.trick ? g.trick.kind === 'kickflip' ? 4 : 8 : 0) + (g.special ? g.special.kind === 'spin' ? 16 : 32 : 0), Math.round(now())].join());
+      room.send([current.n, g.z.toFixed(1), g.x.toFixed(2), g.y.toFixed(2), g.o, (g.blocked ? 1 : 0) + (g.ground ? 0 : 2) + (g.trick ? g.trick.kind === 'kickflip' ? 4 : 8 : 0) + (g.special ? g.special.kind === 'spin' ? 16 : 32 : 0) + (g.grabFor > 0 ? 64 : 0), Math.round(now())].join());
     }
     // Alone and ahead of everyone who is out: that settles it
     const rest = all.filter(p => !p.mine);
