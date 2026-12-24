@@ -6,6 +6,7 @@ const GAMES = [
   firebaseConfig
     ? { name: 'Race friends', note: 'Same course, same time', page: './#race' }
     : { name: 'Race friends', note: 'Coming soon' },
+  ...(firebaseConfig ? [{ name: 'Leaderboard', note: 'The all-time top ten', page: './#top' }] : []),
 ];
 
 document.head.appendChild(document.createElement('style')).textContent = `
@@ -47,9 +48,15 @@ button.addEventListener('click', () => {
 list.addEventListener('click', e => {
   const link = e.target.closest('a');
   if (!link?.href) return;
-  if (link.hasAttribute('aria-current')) e.preventDefault();
-  else if (link.getAttribute('href') === './' && location.hash) { e.preventDefault(); location.href = location.pathname; }
-  for (const a of list.querySelectorAll('a')) a.toggleAttribute('aria-current', a === link);
+  const to = link.getAttribute('href'), inRace = location.hash.startsWith('#race');
+  if (link.hasAttribute('aria-current') && to !== './#top') e.preventDefault();
+  else if (inRace || to === './' && location.hash) { // leaving a race, or starting over: load afresh
+    e.preventDefault();
+    history.replaceState(null, '', to === './' ? location.pathname : to);
+    location.reload();
+    return;
+  } else if (to === location.hash.replace('#', './#')) dispatchEvent(new Event('hashchange')); // open it again
+  if (to !== './#top') for (const a of list.querySelectorAll('a')) a.toggleAttribute('aria-current', a === link);
   toggle(false);
   link.blur();
 });

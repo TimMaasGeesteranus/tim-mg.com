@@ -1,38 +1,20 @@
 // Racing friends: a room behind a link, a shared countdown, and the others as see-through aliens.
 import { firebaseConfig } from './firebase-config.js';
 import { join, PLACES } from './net.js';
-import { race, COLORS, reset, go, finish, follow, score, speedAt, state, startTrick, doTricks } from './runner.js';
+import { race, COLORS, reset, go, finish, follow, score, speedAt, state, startTrick, startSpecial, doTricks } from './runner.js';
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0, O, 1 or I
 const COUNTDOWN = 5000, SEND_EVERY = .1, SILENT = 8, IDLE = 10;
 
 document.head.appendChild(document.createElement('style')).textContent = `
-  #race { position: fixed; z-index: 5; left: 0; right: 0; top: max(4.5rem, 12vh); margin: auto; width: min(24rem, calc(100vw - 2rem));
-          max-height: calc(100dvh - 6rem); overflow: auto; box-sizing: border-box; padding: 1.25rem; line-height: 1.4;
-          background: #101b48; border: 2px solid #fff1dc; border-radius: 1.4rem; }
-  #race[hidden] { display: none; }
-  #race h2 { margin: 0 0 .6rem; font-size: 1.6rem; line-height: 1.15; }
-  #race p { margin: 0 0 .8rem; }
-  #race label { display: block; margin-bottom: .9rem; }
-  #race input { display: block; box-sizing: border-box; width: 100%; margin-top: .3rem; padding: .65rem .8rem; font: inherit; font-size: 1.1rem;
-                color: #fff1dc; background: #070b20; border: 2px solid #4a5da8; border-radius: .7rem; }
-  #race ul { list-style: none; margin: 0 0 1rem; padding: 0; }
-  #race li, #standings li { display: flex; align-items: center; gap: .5rem; }
-  #race li { padding: .3rem 0; font-size: 1.1rem; }
-  #race li b, #standings b { margin-left: auto; font-variant-numeric: tabular-nums; }
-  #race i, #standings i { flex: none; width: .85em; height: .85em; border-radius: 50%; border: 2px solid #171a45; box-shadow: 0 0 0 1px #fff1dc; }
-  #race button { display: block; width: 100%; margin-top: .6rem; padding: .8rem; font: inherit; font-size: 1.1rem; font-weight: 700; cursor: pointer;
-                 color: #0b1533; background: #ff9142; border: 2px solid #ff9142; border-radius: .9rem; }
-  #race button.quiet { color: #fff1dc; background: none; border-color: #fff1dc; }
-  #race button:disabled { color: #a9b4e0; background: none; border-color: #4a5da8; cursor: default; }
-  #race :focus-visible { outline: 3px solid #fff1dc; outline-offset: 2px; }
   #standings { position: fixed; right: max(.75rem, env(safe-area-inset-right)); top: max(4.5rem, env(safe-area-inset-top)); margin: 0; padding: 0;
                width: 9.5rem; list-style: none; font-size: .95rem; line-height: 1.6; pointer-events: none; text-shadow: 0 0 4px #070b20, 0 0 8px #070b20; }
   #standings .out { opacity: .6; }
-  #standings span, #race li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }`;
+  #standings span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }`;
 
 const panel = document.body.appendChild(document.createElement('section'));
 panel.id = 'race';
+panel.className = 'panel';
 const standings = document.body.appendChild(document.createElement('ol'));
 standings.id = 'standings';
 const message = document.getElementById('message'), scoreEl = document.getElementById('score');
@@ -171,13 +153,15 @@ function heard(all) { // where the others say they are
     a.turn += s * Math.PI / 2;
     Object.assign(a, { o, at, quiet: 0, toX: x, toY: y, heardZ: z, blocked: Boolean(flags & 1), ground: !(flags & 2) });
     if (flags & 12 && !a.trick && !a.tricked) startTrick(a, flags & 4 ? 'kickflip' : 'shove');
+    if (flags & 48 && !a.special && !a.whirled) startSpecial(a, flags & 16 ? 'spin' : 'back');
+    a.whirled = Boolean(flags & 48);
     a.tricked = Boolean(flags & 12); // one trick is reported several times
   }
 }
 
 const alien = k => ({
   color: Number(k), mode: 'run', t: Number(k) * 1.7, x: startAt(k), y: 1.46, z: 0, toX: startAt(k), toY: 1.46, heardZ: 0, at: 0, quiet: 0,
-  o: 0, turn: 0, theta: 0, stride: 0, leap: 0, lean: 0, squash: 0, pitch: 0, trick: null, tricked: false, facing: 0, ground: true, blocked: false,
+  o: 0, turn: 0, theta: 0, stride: 0, leap: 0, lean: 0, squash: 0, pitch: 0, trick: null, tricked: false, special: null, whirled: false, facing: 0, ground: true, blocked: false,
 });
 
 function moveOthers(dt) {
@@ -241,7 +225,7 @@ race.frame = dt => {
     sinceSent += dt;
     if (sinceSent >= SEND_EVERY) {
       sinceSent = 0;
-      room.send([current.n, g.z.toFixed(1), g.x.toFixed(2), g.y.toFixed(2), g.o, (g.blocked ? 1 : 0) + (g.ground ? 0 : 2) + (g.trick ? g.trick.kind === 'kickflip' ? 4 : 8 : 0), Math.round(now())].join());
+      room.send([current.n, g.z.toFixed(1), g.x.toFixed(2), g.y.toFixed(2), g.o, (g.blocked ? 1 : 0) + (g.ground ? 0 : 2) + (g.trick ? g.trick.kind === 'kickflip' ? 4 : 8 : 0) + (g.special ? g.special.kind === 'spin' ? 16 : 32 : 0), Math.round(now())].join());
     }
     // Alone and ahead of everyone who is out: that settles it
     const rest = all.filter(p => !p.mine);

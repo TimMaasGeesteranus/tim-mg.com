@@ -24,6 +24,33 @@
   #message.on { opacity: 1; }
   h1 { margin: 0; font-size: clamp(2.5rem, 11vmin, 5.5rem); line-height: 1.1; }
   #message p { margin: .5rem 0 0; font-size: 1.2rem; }
+  .panel { position: fixed; z-index: 5; left: 0; right: 0; top: max(4.5rem, 12vh); margin: auto; width: min(24rem, calc(100vw - 2rem));
+          max-height: calc(100dvh - 6rem); overflow: auto; box-sizing: border-box; padding: 1.25rem; line-height: 1.4;
+          background: #101b48; border: 2px solid #fff1dc; border-radius: 1.4rem; }
+  .panel[hidden] { display: none; }
+  .panel h2 { margin: 0 0 .6rem; font-size: 1.6rem; line-height: 1.15; }
+  .panel p { margin: 0 0 .8rem; }
+  .panel label { display: block; margin-bottom: .9rem; }
+  .panel input { display: block; box-sizing: border-box; width: 100%; margin-top: .3rem; padding: .65rem .8rem; font: inherit; font-size: 1.1rem;
+                color: #fff1dc; background: #070b20; border: 2px solid #4a5da8; border-radius: .7rem; }
+  .panel ul { list-style: none; margin: 0 0 1rem; padding: 0; }
+  .panel li, #standings li { display: flex; align-items: center; gap: .5rem; }
+  .panel li { padding: .3rem 0; font-size: 1.1rem; }
+  .panel li b, #standings b { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .panel i, #standings i { flex: none; width: .85em; height: .85em; border-radius: 50%; border: 2px solid #171a45; box-shadow: 0 0 0 1px #fff1dc; }
+  .panel button { display: block; width: 100%; margin-top: .6rem; padding: .8rem; font: inherit; font-size: 1.1rem; font-weight: 700; cursor: pointer;
+                 color: #0b1533; background: #ff9142; border: 2px solid #ff9142; border-radius: .9rem; }
+  .panel button.quiet { color: #fff1dc; background: none; border-color: #fff1dc; }
+  .panel button:disabled { color: #a9b4e0; background: none; border-color: #4a5da8; cursor: default; }
+  .panel :focus-visible { outline: 3px solid #fff1dc; outline-offset: 2px; }
+  .panel li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #board.low { top: auto; bottom: max(1rem, env(safe-area-inset-bottom)); max-height: 50dvh; padding: .9rem 1.25rem; pointer-events: none; }
+  #board.low h2 { font-size: 1.15rem; margin-bottom: .3rem; }
+  #board.low ol { margin: 0; }
+  #board ol { list-style: none; margin: 0 0 .6rem; padding: 0; }
+  #board li { padding: .12rem 0; }
+  #board li::before { content: attr(value) '.'; width: 1.7em; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+  #board li.you { color: #ff9142; font-weight: 700; }
 </style>
 </head>
 <body>

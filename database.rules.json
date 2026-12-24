@@ -2,6 +2,18 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "scores": {
+      ".read": true,
+      ".indexOn": "d",
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid && newData.exists() && (!data.exists() || newData.child('d').val() >= data.child('d').val())",
+        ".validate": "newData.hasChildren(['name', 'd', 'at'])",
+        "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 12" },
+        "d": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() < 100000 && newData.val() % 1 === 0" },
+        "at": { ".validate": "newData.isNumber() && newData.val() <= now && newData.val() > now - 60000" },
+        "$other": { ".validate": false }
+      }
+    },
     "rooms": {
       "$code": {
         ".read": "auth != null",

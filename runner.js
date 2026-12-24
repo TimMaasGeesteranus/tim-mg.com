@@ -5,6 +5,7 @@
 // "o" is which way is up: 0 to 3 quarter turns.
 
 import { menuOpen } from './menu.js';
+import { firebaseConfig } from './firebase-config.js';
 
 const CELL = 2.2;           // width and height of a block
 const HALF = .36;           // half the size of the runner, for collisions
@@ -58,6 +59,8 @@ const SKINS = COLORS.map(hex => {
 });
 
 // A race plugs in here: others to draw, and what to do each frame and at the end of a run
+// The leaderboard plugs in here. busy: it is asking for a name, so a stray tap must not restart
+export const solo = { busy: false, started: null, finished: null };
 export const race = { on: false, color: 0, others: [], frame: null, finished: null };
 
 let g; // everything that belongs to one run
@@ -144,7 +147,7 @@ export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 
   random = seeded(seed);
   g = {
     mode, t: 0, z: 0, x, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
-    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, pitch: 0, trick: null, untilTrick: 3, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
+    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, pitch: 0, trick: null, special: null, untilTrick: 3, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
     blocks: [], air: [], route: [],
     theta: 0, turn: 0, camX: x, camY: CELL / 2 + HALF, lean: 0,
   };
@@ -291,6 +294,7 @@ export function finish() {
   messageEl.children[2].textContent = coarse ? 'Tap to run again' : 'Press space to run again';
   messageEl.children[1].textContent = record ? `${total} m, your best run yet` : `${total} m, your best is ${best} m`;
   messageEl.classList.add('on');
+  solo.finished?.(total);
 }
 
 // Kickflip: the board rolls round once. Shove-it: it spins half a turn flat. On the ground he
@@ -298,7 +302,16 @@ export function finish() {
 export function startTrick(who, kind = Math.random() < .5 ? 'kickflip' : 'shove') {
   who.trick = { kind, t: 0, hop: who.ground };
 }
+// The big ones, on request and only in the air: a full turn, or a backflip. They can be combined
+// with a kickflip or shove-it. Landing early hurries them along.
+export function startSpecial(who, kind) {
+  if (!who.special) who.special = { kind, t: 0 };
+}
+function trySpecial(kind) {
+  if (g.mode === 'run' && !g.ground && g.vy > -9) startSpecial(g, kind);
+}
 export function doTricks(who, dt, atRandom) {
+  if (who.special && (who.special.t += dt / (who.special.kind === 'back' ? .62 : .5) * (who.ground ? 2.5 : 1)) >= 1) who.special = null;
   if (who.trick && (who.trick.t += dt / .5) >= 1) who.trick = null;
   if (!atRandom) return;
   who.untilTrick -= dt;
@@ -643,10 +656,17 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
   const { kind, t = 0, hop } = who.trick || {};
   const spin = t * t * (3 - 2 * t) * Math.PI, float = who.trick ? Math.sin(t * Math.PI) : 0;
   const flip = kind === 'kickflip' ? spin * 2 : 0, shove = kind === 'shove' ? spin : 0;
-  const lift = hop ? float * .34 : 0;
+  const lift = (hop ? float * .34 : 0) + (who.special?.kind === 'back' && who.ground ? Math.sin(who.special.t * Math.PI) * .35 : 0);
 
   // All in units of the figure: a to the right, b above the ground, c forward
+  const big = who.special, turn = big ? big.t * big.t * (3 - 2 * big.t) * Math.PI * 2 : 0;
+  const round = big?.kind === 'spin' ? turn : 0, back_ = big?.kind === 'back' ? turn : 0, MIDDLE = .6;
+  const whirl = (a, b, c) => { // the whole figure at once
+    const b1 = b * Math.cos(back_) + c * Math.sin(back_), c1 = c * Math.cos(back_) - b * Math.sin(back_);
+    return [a * Math.cos(round) + c1 * Math.sin(round), b1, c1 * Math.cos(round) - a * Math.sin(round)];
+  };
   const put = (a, b, c) => {
+    if (big) { [a, b, c] = whirl(a, b - MIDDLE, c); b += MIDDLE; }
     a = (a + b * who.lean) * SIZE; b = b * SIZE - HALF; c *= SIZE;
     return [who.x + right[0] * a + up[0] * b, who.y + right[1] * a + up[1] * b, who.z + c];
   };
@@ -663,7 +683,7 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
     return [w1 * Math.cos(yaw) + l2 * Math.sin(yaw), u2, l2 * Math.cos(yaw) - w1 * Math.sin(yaw)];
   };
   const board = (l, u, w) => { const [a, b, c] = turned(l, u, w); return put(a, deck + b, c); };
-  const [na, nb, nc] = turned(0, 1, 0), normal = [right[0] * na + up[0] * nb, right[1] * na + up[1] * nb, nc];
+  const [na, nb, nc] = whirl(...turned(0, 1, 0)), normal = [right[0] * na + up[0] * nb, right[1] * na + up[1] * nb, nc];
   for (const [u, lit, shade] of [[-.012, DECK, DECK_DARK], [.014, GRIP, GRIP]]) {
     part(board(-.19, u, 0), board(.19, u, 0), .125, .125, lit, shade, normal);
     for (const e of [-1, 1]) part(board(e * .19, u, 0), board(e * .3, u + .055, 0), .12, .1, lit, shade, normal);
@@ -676,23 +696,23 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
   const sole = deck + .095 + float * .13, crouch = clamp(who.squash, -.1, .5) * .12 + (1 - still) * .025;
   const hips = sole + .21 - crouch + (still ? 0 : Math.sin(who.stride * .5) * .006), chest = hips + .2 - crouch * .4;
   const tilt = lerp(.05, 0, still);
-  part(at(0, hips + .085, 0), at(0, chest, tilt), .235, .165);
+  part(at(0, hips + .055, 0), at(0, chest, tilt), .19, .145);
   for (const s of [-1, 1]) {
     const l = -s * .18, y = sole + l * Math.sin(who.pitch) * .8; // feet follow the board's slope
     const foot = w => put(w * Math.cos(way) + l * Math.sin(way), y, l * Math.cos(way) - w * Math.sin(way));
     const hip = at(s * .11, hips, 0), ankle = foot(0), out = at(s * .15, 0, .06 + crouch), mid = at(s * .15, 0, 0);
     const knee = hip.map((v, i) => (v + ankle[i]) / 2 + out[i] - mid[i]);
-    part(hip, knee, .092, .085);
-    part(knee, ankle, .085, .07);
-    part(ankle, foot(.085), .07, .075);
+    part(hip, knee, .08, .074);
+    part(knee, ankle, .074, .062);
+    part(ankle, foot(.085), .062, .07);
     // Arms out for balance, higher in the air
     const wave = s < 0 ? who.facing : 0, w = Math.sin(who.t * 7) * .05; // says hello on the start screen
     const high = who.leap * .1 + float * .07 + (still ? 0 : Math.sin(who.stride * .5 + s) * .015), down = still * (1 - wave);
-    const sh = chest - .01, sx = s * .185;
+    const sh = chest - .01, sx = s * .155;
     const elbow = [sx + s * lerp(.095, .05, down), sh - lerp(.045, .09, down) + high * .5, tilt + .02];
     const hand = [elbow[0] + s * lerp(lerp(.085, .01, down), .06 + w, wave), elbow[1] + lerp(lerp(.01, -.09, down) + high, .11, wave), elbow[2] + .03];
-    part(at(sx, sh, tilt), at(...elbow), .068, .062);
-    part(at(...elbow), at(...hand), .062, .075);
+    part(at(sx, sh, tilt), at(...elbow), .056, .052);
+    part(at(...elbow), at(...hand), .052, .068);
   }
 
   const hy = chest + .3 + (still ? Math.sin(who.t * 2.5) * .008 : 0), hz = .03;
@@ -742,12 +762,17 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
 // ---------- Input ----------
 
 function press() { // jump, or start
-  if (race.on && g.mode !== 'run') return;
-  if (g.mode === 'run') { g.buffer = .13; g.hold = true; }
+  if (race.on && g.mode !== 'run' || solo.busy) return;
+  if (g.mode === 'run') {
+    trySpecial('spin'); // jump again in the air: a 360
+    g.buffer = .13;
+    g.hold = true;
+  }
   else if (g.mode === 'ready' || g.over > .5) {
     const { facing } = g; // he turns round as he sets off
     reset('run');
     g.facing = facing;
+    solo.started?.();
   }
 }
 function release() { g.hold = false; }
@@ -755,11 +780,12 @@ function release() { g.hold = false; }
 const SIDES = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 };
 const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'];
 addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || menuOpen() || e.target.closest?.('#menu, #race')) return;
-  const s = SIDES[e.code];
-  if (!s && !JUMPS.includes(e.code)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || menuOpen() || e.target.closest?.('#menu, .panel')) return;
+  const s = SIDES[e.code], down = e.code === 'ArrowDown' || e.code === 'KeyS';
+  if (!s && !down && !JUMPS.includes(e.code)) return;
   e.preventDefault();
   if (e.repeat) return;
+  if (down) return trySpecial('back');
   if (s) { g.steer = s; g.turned = 0; g.aim = null; } else press();
 });
 addEventListener('keyup', e => {
@@ -770,11 +796,12 @@ addEventListener('blur', () => { g.steer = 0; release(); });
 
 // Touch: dragging moves the runner along with your finger. A quick tap is a short jump, a finger
 // that rests is a long one. While dragging, flick up or tap with a second finger to jump.
+// In the air, another tap is a 360 and a swipe down is a backflip.
 let finger = null, jumper = null, resting = 0;
 canvas.addEventListener('pointerdown', e => {
   if (g.mode !== 'run') return press();
   if (finger) { jumper = e.pointerId; press(); return; }
-  finger = { id: e.pointerId, x: e.clientX, top: e.clientY, drag: false, used: false };
+  finger = { id: e.pointerId, x: e.clientX, top: e.clientY, peak: e.clientY, drag: false, used: false };
   clearTimeout(resting);
   resting = setTimeout(() => { if (finger && !finger.drag) { finger.used = true; press(); } }, 130);
 });
@@ -786,6 +813,13 @@ addEventListener('pointermove', e => {
     if (g.aim === null) { g.aim = side(); finger.x = e.clientX; }
     g.aim += (e.clientX - finger.x) * 11 / Math.min(innerWidth, 600);
     finger.x = e.clientX;
+  }
+  finger.peak = Math.min(finger.peak, e.clientY);
+  if (e.clientY > finger.peak + 45) { // swipe down in the air: a backflip
+    trySpecial('back');
+    clearTimeout(resting);
+    finger.used = true;
+    finger.peak = e.clientY;
   }
   if (e.clientY > finger.top) { if (e.clientY > finger.top + 12 && jumper === null) release(); finger.top = e.clientY; }
   else if (e.clientY < finger.top - 34) {
@@ -832,5 +866,9 @@ requestAnimationFrame(frame);
 export { step, animate, draw, press, release, side, speedAt }; // handy for testing
 export const state = () => g;
 
-if (/^#race/.test(location.hash)) import('./race.js');
-addEventListener('hashchange', () => { if (/^#race/.test(location.hash)) import('./race.js'); });
+const visit = () => {
+  if (/^#race/.test(location.hash)) import('./race.js');
+  else if (firebaseConfig && !race.on) import('./board.js').then(board => { if (location.hash === '#top') board.open(); });
+};
+addEventListener('hashchange', visit);
+visit();

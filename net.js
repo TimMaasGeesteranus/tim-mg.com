@@ -1,13 +1,36 @@
-// Talks to Firebase: one room per race, up to eight players, each writing only their own data.
+// Talks to Firebase: the all-time leaderboard, and one room per race with up to eight players,
+// each writing only their own data.
 import { firebaseConfig } from './firebase-config.js';
+
+export const TOP = 10;
+
+// The all-time top ten: [{ id, name, d }], best first. Reading needs no account or library.
+export async function topScores() {
+  const reply = await fetch(`${firebaseConfig.databaseURL}/scores.json?orderBy="d"&limitToLast=${TOP}`);
+  if (!reply.ok) throw new Error(`Leaderboard: ${reply.status}`);
+  return Object.entries(await reply.json() || {}).map(([id, s]) => ({ id, name: s.name, d: s.d })).sort((a, b) => b.d - a.d);
+}
+
+// Everyone has one line on the board, tied to an unnamed account kept in this browser
+let keeper;
+export async function saveScore(name, d) {
+  const [{ initializeApp }, auth, db] = await sdk();
+  keeper ||= initializeApp(firebaseConfig, 'scores');
+  let session;
+  try { session = auth.initializeAuth(keeper, { persistence: auth.browserLocalPersistence }); } catch { session = auth.getAuth(keeper); }
+  await session.authStateReady();
+  const { uid } = session.currentUser ?? (await auth.signInAnonymously(session)).user;
+  await db.set(db.ref(db.getDatabase(keeper), `scores/${uid}`), { name, d, at: db.serverTimestamp() });
+  return uid;
+}
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
 export const PLACES = 8;
+const sdk = () => Promise.all(['firebase-app.js', 'firebase-auth.js', 'firebase-database.js'].map(file => import(SDK + file)));
 
 // on: { players, race, pos, place } are called whenever that part of the room changes
 export async function join(code, name, on) {
-  const [{ initializeApp }, auth, db] = await Promise.all(
-    ['firebase-app.js', 'firebase-auth.js', 'firebase-database.js'].map(file => import(SDK + file)));
+  const [{ initializeApp }, auth, db] = await sdk();
   const app = initializeApp(firebaseConfig);
   // An unnamed account per tab, so nobody has to sign up
   const session = auth.initializeAuth(app, { persistence: auth.browserSessionPersistence });
