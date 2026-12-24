@@ -4,6 +4,8 @@
 // The course is a grid of square cells (x, y) seen end on; a block fills one cell from z0 to z1.
 // "o" is which way is up: 0 to 3 quarter turns.
 
+import { menuOpen } from './menu.js';
+
 const CELL = 2.2;           // width and height of a block
 const HALF = .36;           // half the size of the blob, for collisions
 const GRAVITY = 28;
@@ -378,7 +380,7 @@ out vec4 color;
 uniform vec4 uBall; // planet: position, size, fade
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  p += .0137; vec2 i = floor(p), f = clamp(p - i, 0., 1.); f = f * f * (3. - 2. * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y);
 }
 void main() {
@@ -662,7 +664,7 @@ function release() { g.hold = false; }
 const SIDES = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 };
 const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'];
 addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || menuOpen() || e.target.closest?.('#menu')) return;
   const s = SIDES[e.code];
   if (!s && !JUMPS.includes(e.code)) return;
   e.preventDefault();
@@ -724,6 +726,7 @@ let last = performance.now();
 function frame(now) {
   const dt = clamp((now - last) / 1000, 0, .05);
   last = now;
+  if (menuOpen()) return requestAnimationFrame(frame); // paused
   for (let left = dt; left > 1e-6; left -= 1 / 120) step(Math.min(left, 1 / 120));
   animate(dt);
   draw();

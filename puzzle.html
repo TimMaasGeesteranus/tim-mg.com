@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Planet puzzle</title>
+<meta name="description" content="Find three planets in a row that are all alike or all different, and clear the deck.">
+<meta name="theme-color" content="#070b20">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='42' fill='%23ff9142'/><circle cx='36' cy='34' r='11' fill='%23fff1dc'/></svg>">
+<style>
+  :root { --cols: 3; --rows: 4; --gap: clamp(6px, 1.6vmin, 14px);
+          --card: min((100vw - 1.5rem - 2 * var(--gap)) / 3, (100dvh - 11.5rem - 3 * var(--gap)) / 4, 190px); }
+  @media (orientation: landscape) {
+    :root { --cols: 4; --rows: 3; --card: min((100vw - 1.5rem - 3 * var(--gap)) / 4, (100dvh - 9rem - 2 * var(--gap)) / 3, 210px); }
+  }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden;
+    color: #fff1dc; font-family: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif;
+    background: radial-gradient(70% 55% at 75% 15%, #2a3a8c 0, transparent 100%),
+                radial-gradient(60% 50% at 15% 85%, #3a2470 0, transparent 100%), #070b20;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; }
+  dl { display: flex; gap: clamp(1rem, 5vw, 2.5rem); margin: 0 0 .75rem; padding: 0 3.6rem; text-align: center; }
+  dl div { display: flex; flex-direction: column-reverse; }
+  dt { font-size: .9rem; }
+  dd { margin: 0; font-size: clamp(1.5rem, 6vmin, 2.25rem); font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  #board { display: grid; gap: var(--gap); grid-template: repeat(var(--rows), var(--card)) / repeat(var(--cols), var(--card)); }
+  .card {
+    grid-area: calc(var(--c) + 1) / calc(var(--r) + 1); /* upright: the four long side runs down */
+    width: 100%; height: 100%; padding: 0; cursor: pointer; touch-action: manipulation;
+    background: #0e1740; border: 2px solid #4a5da8; border-radius: 14%; transition: transform .15s, border-color .15s, background .15s;
+  }
+  @media (orientation: landscape) { .card { grid-area: calc(var(--r) + 1) / calc(var(--c) + 1); } }
+  .card svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+  @media (hover: hover) { .card:hover { border-color: #fff1dc; } }
+  .card:focus-visible { outline: 3px solid #ff9142; outline-offset: 3px; }
+  .card[aria-pressed=true] { background: #24357f; border-color: #fff1dc; box-shadow: 0 0 0 2px #fff1dc; transform: scale(1.04); }
+  #say { min-height: 2.8em; margin: .75rem 0 0; padding: 0 1rem; max-width: 34rem; text-align: center; line-height: 1.4; }
+  dialog {
+    position: fixed; inset: 0; margin: auto; height: fit-content; box-shadow: 0 0 0 100vmax rgba(7, 11, 32, .6);
+    width: min(30rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); box-sizing: border-box; overflow: auto; padding: 1.5rem;
+    color: #fff1dc; background: #101b48; border: 2px solid #fff1dc; border-radius: 1.4rem; line-height: 1.45;
+  }
+  dialog h1 { margin: 0 0 .5rem; font-size: 2rem; line-height: 1.15; text-wrap: balance; }
+  dialog p { margin: 0 0 .9rem; }
+  .sample { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin: 0 0 .4rem; }
+  .sample svg { display: block; background: #0e1740; border: 2px solid #4a5da8; border-radius: 14%; }
+  dialog button {
+    width: 100%; padding: .85rem; font: inherit; font-size: 1.15rem; font-weight: 700; cursor: pointer;
+    color: #0b1533; background: #ff9142; border: 0; border-radius: .9rem;
+  }
+  dialog button:focus-visible { outline: 3px solid #fff1dc; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <radialGradient id="shine" cx=".35" cy=".3" r=".8">
+    <stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+    <stop offset="1" stop-color="#000" stop-opacity=".35"/>
+  </radialGradient>
+  <clipPath id="disc"><circle cx="50" cy="50" r="23"/></clipPath>
+</defs></svg>
+<dl>
+  <div><dt>Points</dt><dd id="points">0</dd></div>
+  <div><dt>Time</dt><dd id="time">0:00</dd></div>
+  <div><dt>Cards left</dt><dd id="left">81</dd></div>
+</dl>
+<main id="board" aria-label="Planet cards"></main>
+<p id="say" role="status"></p>
+<dialog id="box"></dialog>
+<script type="module" src="./puzzle.js"></script>
+</body>
+</html>
