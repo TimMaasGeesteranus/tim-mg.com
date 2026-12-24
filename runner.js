@@ -1,0 +1,735 @@
+// An endless run through space over solid blocks. Touch the side of a block and you stick to
+// it: that side becomes the floor and the world turns 90 degrees.
+//
+// The course is a grid of square cells (x, y) seen end on; a block fills one cell from z0 to z1.
+// "o" is which way is up: 0 to 3 quarter turns.
+
+const CELL = 2.2;           // width and height of a block
+const HALF = .36;           // half the size of the blob, for collisions
+const GRAVITY = 28;
+const JUMP = 12;            // holding jump keeps you in the air for .86 s
+const SHORT = 4;            // letting go early cuts the climb to this speed
+const TAP = .06;            // even the quickest tap climbs this long
+const AIR = 2 * JUMP / GRAVITY;
+const SLIDE = 9;            // sideways speed
+const VIEW = 150;           // how far ahead blocks are visible
+const SECTOR = 700;         // distance between colour changes
+
+// Block, block edge, sky low, sky high, planet
+const PALETTES = [
+  [[36, 86, 199], [255, 241, 220], [30, 48, 120], [7, 11, 32], [255, 145, 66]],
+  [[10, 122, 112], [190, 255, 226], [10, 78, 92], [3, 17, 30], [250, 214, 120]],
+  [[176, 38, 92], [255, 208, 196], [104, 22, 74], [22, 6, 30], [110, 196, 255]],
+  [[104, 72, 204], [214, 226, 255], [58, 40, 128], [14, 8, 38], [126, 226, 190]],
+].map(p => p.map(c => c.map(v => v / 255)));
+const ORANGE = [1, .57, .26], CREAM = [1, .945, .86];
+
+const AXES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const rightOf = o => AXES[o], upOf = o => AXES[(o + 1) % 4];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (lo, hi) => lo + Math.random() * (hi - lo);
+const pick = list => list[Math.floor(Math.random() * list.length)];
+// Keeps getting faster: about 1.7x after a minute, 3x after two, over 5x after three
+const speedAt = z => Math.min(70, 13 + Math.max(0, z) * .009);
+
+const canvas = document.getElementById('game');
+const scoreEl = document.getElementById('score');
+const messageEl = document.getElementById('message');
+const tipEl = document.getElementById('tip');
+const coarse = matchMedia('(pointer: coarse)').matches;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let g; // everything that belongs to one run
+let best = 0;
+try { best = Number(localStorage.getItem('runner-best')) || 0; } catch {}
+
+// ---------- Course ----------
+
+const meets = (a, b, pad = 0) => a.x === b.x && a.y === b.y && a.z0 < b.z1 + pad && a.z1 > b.z0 - pad;
+const block = (x, y, z0, z1, main) => ({ x, y, z0, z1, main, flash: 0 });
+
+// One step of the route: blocks to add, and the air that has to stay clear to make it.
+function plan(kind) {
+  const { x, y, o, z1: end } = g.node, r = rightOf(o), u = upOf(o);
+  const v = speedAt(end), hard = clamp(end / 2500, 0, 1);
+  const at = (a, b) => [x + r[0] * a + u[0] * b, y + r[1] * a + u[1] * b]; // a to the right, b up
+  const len = v * rand(lerp(1, .7, hard), lerp(1.4, 1, hard));
+  const s = pick([-1, 1]), blocks = [], air = [];
+  const clear = (a, b, z0, z1) => { const [cx, cy] = at(a, b); air.push({ x: cx, y: cy, z0, z1 }); };
+  let node;
+
+  if (kind === 'wall') { // a block standing beside the path: steer or jump against it
+    const far = g.route.length > 3 && Math.random() < .25 + hard * .4 ? 2 : 1;
+    const z0 = Math.max(g.node.z0 + v * .15, end - v * .85), z1 = end + len;
+    for (const b of [1, 2]) blocks.push(block(...at(s * far, b), z0, z1, true));
+    for (const b of [1, 2]) for (const a of [0, s * (far - 1), s * (far - 2)]) clear(a, b, z0 - v * .2, z1);
+    const [cx, cy] = at(s * far, 1);
+    node = { x: cx, y: cy, o: (o + s + 4) % 4, z0, z1, kind, side: s, far };
+  } else if (kind === 'side') { // the next block lies alongside
+    const z0 = Math.max(g.node.z0 + v * .1, end - v * .5), z1 = end + len;
+    blocks.push(block(...at(s, 0), z0, z1, true));
+    for (const b of [1, 2]) { clear(0, b, z0, end); clear(s, b, z0 - v * .2, z1); }
+    const [cx, cy] = at(s, 0);
+    node = { x: cx, y: cy, o, z0, z1, kind, side: s };
+  } else { // jump over a gap
+    const z0 = end + v * AIR * rand(.3, lerp(.45, .66, hard)), z1 = z0 + len;
+    const reach = Math.random() < .2 + hard * .4 ? 2 : 1;
+    const a = kind === 'ahead' ? 0 : pick([-reach, 0, reach]);
+    blocks.push(block(...at(a, 0), z0, z1, true));
+    for (let i = Math.min(a, 0); i <= Math.max(a, 0); i++)
+      for (const b of [1, 2]) clear(i, b, end - v * .2, z0 + v * .3);
+    for (const b of [1, 2]) clear(a, b, z0, z1);
+    const [cx, cy] = at(a, 0);
+    node = { x: cx, y: cy, o, z0, z1, kind: 'gap', side: a };
+  }
+  return { node, blocks, air };
+}
+
+function commit({ node, blocks, air }) {
+  g.air.push(...air);
+  g.blocks = g.blocks.filter(q => q.main || !(air.some(c => meets(q, c, 1)) || blocks.some(b => meets(q, b, 1))));
+  g.blocks.push(...blocks);
+  g.node = node;
+  g.route.push(node);
+}
+
+// There is always a route that can be made; other blocks are scenery, detours and lucky saves.
+function extend() {
+  while (g.node.z1 < g.z + VIEW + 60) {
+    const n = g.route.length;
+    let next = null;
+    for (let i = 0; i < 14 && !next; i++) {
+      const roll = Math.random();
+      const kind = n === 1 ? 'ahead' : n === 2 ? 'wall' : roll < .38 ? 'wall' : roll < .55 ? 'side' : 'gap';
+      const p = plan(kind);
+      const ok = !p.blocks.some(b => g.air.some(c => meets(b, c)) || g.blocks.some(q => q.main && meets(b, q)))
+              && !p.air.some(c => g.blocks.some(q => q.main && meets(c, q)));
+      if (ok) next = p;
+    }
+    commit(next || plan('ahead'));
+    const { x, y, z0, z1 } = g.node, v = speedAt(z0);
+    for (let i = 0; i < 6; i++) {
+      const from = rand(z0 - v * .3, z1);
+      const q = block(x + Math.round(rand(-4.4, 4.4)), y + Math.round(rand(-4.4, 4.4)), from, from + v * rand(.3, 1.3), false);
+      if (!g.air.some(c => meets(q, c, 1)) && !g.blocks.some(b => meets(q, b, 1))) g.blocks.push(q);
+    }
+  }
+  const gone = g.z - 14;
+  if (g.blocks.some(q => q.z1 < gone)) g.blocks = g.blocks.filter(q => q.z1 >= gone);
+  if (g.air.length > 400) g.air = g.air.filter(c => c.z1 >= gone);
+}
+
+function reset(mode) {
+  g = {
+    mode, t: 0, z: 0, x: 0, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
+    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, fly: 0, over: 0,
+    blocks: [], air: [], route: [], bits: [],
+    theta: 0, turn: 0, camX: 0, camY: CELL / 2 + HALF, lean: 0,
+  };
+  g.node = { x: 0, y: 0, o: 0, z0: -14, z1: 34 };
+  g.route.push(g.node);
+  for (const x of [-1, 0, 1]) g.blocks.push(block(x, 0, -14, x ? 24 : 34, true));
+  for (const x of [-1, 0, 1]) for (const y of [1, 2]) g.air.push({ x, y, z0: -14, z1: 34 });
+  extend();
+  messageEl.classList.toggle('on', mode === 'ready');
+  tipEl.textContent = (mode === 'ready' ? (coarse ? 'Tap to start\n' : 'Press space to start\n') : '') + (coarse
+    ? 'Drag to steer, tap to jump, hold to jump further.\nTouch the side of a block to run on it.'
+    : 'Arrow keys to steer, space to jump, hold it to jump further.\nTouch the side of a block to run on it.');
+  tipEl.style.opacity = 1;
+}
+
+const score = () => Math.floor(Math.max(0, g.z) / 2);
+
+// ---------- Simulation ----------
+
+// Blocks the blob overlaps now, with how deep it is in sideways and upwards
+function touching() {
+  const r = rightOf(g.o), u = upOf(g.o), found = [];
+  for (const q of g.blocks) {
+    if (g.z < q.z0 || g.z > q.z1) continue;
+    const dx = g.x - q.x * CELL, dy = g.y - q.y * CELL, reach = CELL / 2 + HALF;
+    const px = reach - Math.abs(dx), py = reach - Math.abs(dy);
+    if (px < .001 || py < .001) continue;
+    const side = dx * r[0] + dy * r[1], above = dx * u[0] + dy * u[1];
+    found.push({ q, side, above, deepSide: reach - Math.abs(side), deepUp: reach - Math.abs(above) });
+  }
+  return found;
+}
+
+function shift(right, up) {
+  const r = rightOf(g.o), u = upOf(g.o);
+  g.x += r[0] * right + u[0] * up;
+  g.y += r[1] * right + u[1] * up;
+}
+
+function burst(n, color, power) {
+  const u = upOf(g.o);
+  for (let i = 0; i < n; i++) g.bits.push({
+    x: g.x - u[0] * HALF * .7, y: g.y - u[1] * HALF * .7, z: g.z, color, life: 1, r: rand(.04, .12),
+    vx: rand(-1, 1) * power + u[0] * power * .6, vy: rand(-1, 1) * power + u[1] * power * .6, vz: speedAt(g.z) * .7 + rand(-.6, 1) * power,
+  });
+}
+
+function land(q) {
+  if (!g.ground) {
+    g.squash = clamp(-g.vy / 26, .15, .5);
+    burst(6, ORANGE, 2);
+  }
+  q.flash = g.ground ? Math.max(q.flash, .3) : 1;
+  g.ground = true; g.vy = 0; g.late = 0; g.fallen = 0;
+}
+
+// The side you touched becomes the floor
+function stick(q, s) {
+  g.o = (g.o + s + 4) % 4;
+  g.turn += s * Math.PI / 2;
+  g.ground = false;
+  g.vy = -8;
+  land(q);
+  g.vx = 0;
+  g.turned = g.steer; // a key still held down does nothing until it is pressed again
+  g.aim = null;
+}
+
+function step(dt) {
+  g.t += dt;
+  const v = speedAt(g.z);
+  g.fly += (g.mode === 'over' ? 4 : v) * dt;
+  if (g.mode === 'over') { g.over += dt; g.z += 3 * dt; return; }
+  g.stride += v * .8 * dt;
+  if (g.mode === 'ready') return;
+  g.z += v * dt;
+  g.buffer -= dt;
+  extend();
+
+  // Running into the front of a block: a near miss slides past, a full hit ends the run
+  for (const c of touching()) {
+    if (c.above > 0 && c.deepUp < .6 && g.vy <= 0) { shift(0, c.deepUp); land(c.q); }
+    else if (c.deepSide < .55) { shift(Math.sign(c.side) * c.deepSide, 0); g.vx = 0; }
+    else if (c.above > 0 && c.deepUp < .6) shift(0, c.deepUp);
+    else return finish();
+  }
+
+  // Sideways, always gliding
+  if (g.turned && g.steer !== g.turned) g.turned = 0;
+  let want = g.turned ? 0 : g.steer * SLIDE;
+  if (g.aim !== null) want = clamp((g.aim - side()) * 16, -SLIDE * 1.5, SLIDE * 1.5);
+  g.vx = lerp(g.vx, want, 1 - Math.exp(-(g.aim !== null ? 30 : 13) * dt));
+  shift(g.vx * dt, 0);
+  for (const c of touching()) {
+    if (c.above > 0 && c.deepUp < .15) { shift(0, c.deepUp); continue; }
+    const s = -Math.sign(c.side);
+    shift(-s * c.deepSide, 0);
+    stick(c.q, s);
+    break;
+  }
+
+  // Up and down
+  if (g.ground && g.buffer > 0) {
+    g.vy = JUMP; g.climb = 0; g.ground = false; g.buffer = 0; g.squash = -.35; g.fallen = 0; g.late = 1;
+  }
+  if (g.ground) {
+    shift(0, -.02);
+    const floor = touching().filter(c => c.above > 0);
+    shift(0, .02);
+    if (floor.length) for (const c of floor) land(c.q);
+    else if ((g.late += dt) > .09) g.ground = false; // a moment of grace past the edge
+  }
+  if (!g.ground) {
+    g.climb += dt;
+    if (!g.hold && g.climb > TAP) g.vy = Math.min(g.vy, SHORT);
+    g.vy -= GRAVITY * dt;
+    shift(0, g.vy * dt);
+    if (g.vy < 0) g.fallen -= g.vy * dt;
+    for (const c of touching()) {
+      if (g.vy <= 0 && c.above > 0) { shift(0, c.deepUp); land(c.q); }
+      else if (g.vy > 0 && c.above < 0) { shift(0, -c.deepUp); g.vy = 0; }
+    }
+  }
+  g.squash *= Math.exp(-9 * dt);
+  if (g.fallen > 17) finish();
+}
+
+const side = () => { const r = rightOf(g.o); return g.x * r[0] + g.y * r[1]; };
+
+function finish() {
+  g.mode = 'over';
+  burst(26, ORANGE, 6);
+  const total = score(), record = total > best;
+  if (record) {
+    best = total;
+    try { localStorage.setItem('runner-best', best); } catch {}
+  }
+  scoreEl.textContent = `${total} m`;
+  messageEl.children[0].textContent = 'Lost in space';
+  messageEl.children[1].textContent = record ? `${total} m, your best run yet` : `${total} m, your best is ${best} m`;
+  messageEl.classList.add('on');
+  tipEl.textContent = coarse ? 'Tap to run again' : 'Space to run again';
+  tipEl.style.opacity = 1;
+}
+
+function animate(dt) { // things that only matter for looks
+  const u = upOf(g.o);
+  for (const q of g.blocks) q.flash *= Math.exp(-3.5 * dt);
+  if (g.mode !== 'over' && Math.random() < dt * 34) {
+    const v = speedAt(g.z);
+    g.bits.push({ x: g.x + rand(-.15, .15), y: g.y + rand(-.15, .15), z: g.z - .25, r: rand(.05, .13), color: ORANGE,
+                  life: .9, vx: rand(-.4, .4) + u[0] * .3, vy: rand(-.4, .4) + u[1] * .3, vz: g.mode === 'run' ? v * .55 : -v * .45 });
+  }
+  for (const b of g.bits) {
+    b.vx -= u[0] * 3 * dt; b.vy -= u[1] * 3 * dt;
+    b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+    b.life -= dt * 1.6;
+  }
+  g.bits = g.bits.filter(b => b.life > 0);
+  g.theta = lerp(g.theta, g.turn, 1 - Math.exp(-8 * dt));
+  const ease = 1 - Math.exp(-11 * dt);
+  if (g.fallen < 6) { g.camX = lerp(g.camX, g.x, ease); g.camY = lerp(g.camY, g.y, ease); }
+  g.lean = lerp(g.lean, clamp(g.vx * .045, -.45, .45), ease);
+  if (g.mode === 'run') {
+    scoreEl.textContent = `${score()} m`;
+    if (g.z > 110) tipEl.style.opacity = 0;
+  }
+}
+
+// ---------- Drawing ----------
+
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+if (!gl) {
+  tipEl.textContent = 'This game needs WebGL, which this browser does not offer.';
+  throw new Error('WebGL2 not available');
+}
+
+// Shared by all shaders. The course bends and slowly twists further away.
+const HEAD = `#version 300 es
+precision highp float;
+uniform vec3 uCam, uPlayer;      // uCam.z is behind the player
+uniform vec2 uRight, uUp, uBend, uLens;
+uniform float uTwist, uTime, uPitch, uShift;
+uniform vec3 uFill, uEdge, uLow, uHigh, uPlanet;
+`;
+const PROJECT = `
+vec4 project(vec3 w) {
+  float far = max(0., w.z - uPlayer.z), a = uTwist * far;
+  vec2 p = w.xy - uCam.xy;
+  p = vec2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a)) + uBend * far * far;
+  float x = dot(p, uRight), y = dot(p, uUp), d = w.z - uCam.z;
+  float yy = y * cos(uPitch) + d * sin(uPitch), dd = d * cos(uPitch) - y * sin(uPitch);
+  return vec4(x * uLens.x, yy * uLens.y + uShift * dd, dd * 1.002 - .4, dd);
+}
+`;
+
+function program(vertex, fragment) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, HEAD + PROJECT + vertex], [gl.FRAGMENT_SHADER, HEAD + fragment]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+    const { name } = gl.getActiveUniform(p, i);
+    u[name] = gl.getUniformLocation(p, name);
+  }
+  return { p, u };
+}
+
+// layout: list of [buffer, [sizes of attributes], per instance?]
+function vertexArray(layout) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  let index = 0;
+  for (const [buffer, sizes, instanced] of layout) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    const stride = sizes.reduce((a, b) => a + b) * 4;
+    let offset = 0;
+    for (const size of sizes) {
+      gl.enableVertexAttribArray(index);
+      gl.vertexAttribPointer(index, size, gl.FLOAT, false, stride, offset);
+      if (instanced) gl.vertexAttribDivisor(index, 1);
+      offset += size * 4;
+      index++;
+    }
+  }
+  return vao;
+}
+function buffer(data) {
+  const b = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  if (data) gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  return b;
+}
+function fill(b, data) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+}
+
+const sky = program(`
+layout(location=0) in vec2 aPos;
+out vec2 vPos;
+void main() { vPos = aPos; gl_Position = vec4(aPos, 0., 1.); }`, `
+in vec2 vPos;
+out vec4 color;
+uniform vec4 uBall; // planet: position, size, fade
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y);
+}
+void main() {
+  // Direction in world terms, so the whole sky turns along with you
+  vec2 s = vec2(vPos.x / uLens.x, (vPos.y - uShift) / uLens.y - tan(uPitch));
+  vec2 d = uRight * s.x + uUp * s.y;
+  vec2 q = d * 2.2 + 7.;
+  float cloud = noise(q) * .5 + noise(q * 2.3 + 3.) * .3 + noise(q * 5.1) * .2;
+  vec3 c = mix(uLow, uHigh, smoothstep(0., 1.25, length(d - uBend * 90.)));
+  c += (uLow * 1.1 + uPlanet * .16) * smoothstep(.45, .85, cloud) * .55;
+  vec2 b = (d - uBall.xy) / uBall.z;
+  b = mat2(.94, -.34, .34, .94) * b;
+  float r = length(b), aa = fwidth(r);
+  float ringR = length(vec2(b.x, b.y / .26)), ra = fwidth(ringR);
+  float ring = smoothstep(1.45, 1.45 + ra, ringR) * (1. - smoothstep(2. - ra, 2., ringR))
+             * (.55 + .3 * sin(ringR * 28.));
+  float ball = 1. - smoothstep(1. - aa, 1., r);
+  vec3 n = vec3(b, sqrt(max(0., 1. - r * r)));
+  float light = clamp(dot(n, normalize(vec3(-.55, .6, .6))), 0., 1.);
+  vec3 surface = uPlanet * (.85 + .2 * noise(vec2(b.x * 1.5, b.y * 9.)));
+  vec3 planet = mix(uHigh, surface * 1.1, .12 + .88 * light);
+  float front = step(b.y, 0.);
+  vec3 ringColor = mix(uPlanet, vec3(1), .45);
+  c = mix(c, ringColor, ring * (1. - front) * uBall.w * .8);
+  c = mix(c, planet, ball * uBall.w);
+  c = mix(c, ringColor, ring * front * uBall.w * .8);
+  color = vec4(c + (fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(.0671, .00584)))) - .5) / 128., 1.);
+}`);
+
+const starry = program(`
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aEnd; // along, across, size
+uniform float uStreak, uFly;
+out float vA;
+void main() {
+  float z = uCam.z + 2. + mod(aPos.z - uFly * .8, 170.);
+  vec3 w = vec3(aPos.xy + uCam.xy, z);
+  vec4 a = project(w), b = project(w + vec3(0, 0, uStreak));
+  vec2 dir = normalize((a.xy / a.w - b.xy / b.w) * vec2(uLens.y / uLens.x, 1.) + 1e-6);
+  vec4 p = mix(a, b, aEnd.x);
+  float w2 = max(aEnd.z * uLens.y / p.w, .0016);
+  p.xy += vec2(-dir.y * uLens.x / uLens.y, dir.x) * aEnd.y * w2 * p.w;
+  vA = clamp((170. - (z - uCam.z)) / 60., 0., 1.) * .85;
+  gl_Position = p;
+}`, `
+in float vA;
+out vec4 color;
+void main() { color = vec4(uEdge, 1.) * vA; }`);
+
+const boxes = program(`
+layout(location=0) in vec3 aPos;   // unit box, z from 0 to 1
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec4 iBox;   // x, y, z0, z1
+layout(location=3) in float iFlash;
+out vec3 vWorld, vNormal;
+out vec4 vFace;                    // place on the face, size of the face
+out float vFlash;
+void main() {
+  // Distant blocks unfold as they come into view
+  float grow = smoothstep(0., 1., clamp((uPlayer.z + ${VIEW}. - iBox.z) / 45., 0., 1.));
+  float size = ${CELL} * .97 * grow, len = iBox.w - iBox.z;
+  vec3 w = vec3(iBox.xy * ${CELL} + aPos.xy * size, max(iBox.z + aPos.z * len, min(uCam.z - 2., iBox.w)));
+  vWorld = w; vNormal = aNormal; vFlash = iFlash;
+  vec2 across = (aPos.xy + .5) * size;
+  float along = w.z - iBox.z;
+  vFace = abs(aNormal.z) > .5 ? vec4(across, size, size)
+        : vec4(abs(aNormal.x) > .5 ? across.y : across.x, along, size, len);
+  gl_Position = project(w);
+}`, `
+in vec3 vWorld, vNormal;
+in vec4 vFace;
+in float vFlash;
+out vec4 color;
+void main() {
+  // Whatever is right in front of the camera melts away, so it never hides the blob
+  vec2 rel = vWorld.xy - uCam.xy;
+  float near = vWorld.z - uCam.z;
+  if (dot(rel, uUp) > -2.2 && near < 5.5) {
+    float dots = fract(dot(floor(gl_FragCoord.xy), vec2(.7548, .5698)));
+    if (dots > (near - 3.) / 2.5) discard;
+  }
+  vec2 e = min(vFace.xy, vFace.zw - vFace.xy), aa = fwidth(vFace.xy) + 1e-4;
+  vec2 l = smoothstep(vec2(.055) - aa, vec2(.055) + aa, e);
+  vec2 inner = smoothstep(vec2(.3) - aa, vec2(.3) + aa, e);
+  float line = 1. - l.x * l.y;
+  float up = dot(vNormal.xy, uUp);
+  float light = abs(vNormal.z) > .5 ? .5 : .62 + .38 * up;
+  vec3 c = uFill * light * mix(.72, 1.05, inner.x * inner.y);
+  c = mix(c, uEdge, vFlash * .45 * inner.x * inner.y);
+  c = mix(c, uEdge * mix(.7, 1., light), line);
+  // The blob lights up what is around it and drops a shadow on what is below
+  vec3 to = uPlayer - vWorld;
+  c += vec3(1., .5, .18) * .55 * exp(-dot(to, to) * .28) * step(-.02, dot(to, vNormal));
+  float below = dot(to.xy, uUp), flat_ = length(vec2(dot(to.xy, uRight), to.z));
+  c *= 1. - .6 * step(.7, up) * step(0., below) * smoothstep(.42, .22, flat_ / (1. + below * .12)) / (1. + below * .25);
+  float fog = smoothstep(25., ${VIEW}., vWorld.z - uPlayer.z);
+  color = vec4(mix(c, uLow, fog * .92), 1.);
+}`);
+
+const blob = program(`
+layout(location=0) in vec3 aPos;
+uniform vec3 uAt, uScale;
+uniform float uWobble, uLean;
+out vec3 vN;
+void main() {
+  float w = 1. + uWobble * (.07 * sin(aPos.x * 3. + uTime * 5.) + .06 * sin(aPos.y * 4. - uTime * 7.) + .05 * sin(aPos.z * 5. + uTime * 6.));
+  vec3 p = aPos * w * uScale;
+  p.x += p.y * uLean;
+  vN = aPos;
+  gl_Position = project(vec3(uAt.xy + uRight * p.x + uUp * p.y, uAt.z + p.z));
+}`, `
+in vec3 vN;
+uniform float uShade;
+out vec4 color;
+void main() {
+  vec3 n = normalize(vN);
+  float light = clamp(dot(n, normalize(vec3(-.4, .75, -.55))), 0., 1.);
+  float rim = pow(1. - clamp(dot(n, normalize(vec3(0., .4, -.9))), 0., 1.), 2.5);
+  vec3 c = mix(vec3(.79, .27, .06), vec3(1., .57, .26), smoothstep(0., .55, light));
+  c = mix(c, vec3(1., .945, .86), smoothstep(.8, 1., light) * .9);
+  c += vec3(1., .55, .25) * rim * .35;
+  color = vec4(c * uShade, 1.);
+}`);
+
+const dots = program(`
+layout(location=0) in vec4 aPos; // position, radius
+layout(location=1) in vec4 aColor;
+layout(location=2) in float aSoft;
+uniform float uPixels;
+out vec4 vColor;
+out float vSoft;
+void main() {
+  gl_Position = project(aPos.xyz);
+  gl_PointSize = aPos.w * 2. * uLens.y * uPixels / max(.1, gl_Position.w);
+  vColor = aColor; vSoft = aSoft;
+}`, `
+in vec4 vColor;
+in float vSoft;
+out vec4 color;
+void main() {
+  float r = length(gl_PointCoord - .5) * 2., a = vColor.a;
+  if (vSoft > .5) { a *= pow(max(0., 1. - r), 2.); color = vec4(vColor.rgb * a, 0.); }
+  else { a *= 1. - smoothstep(.85, 1., r); color = vec4(vColor.rgb, 1.) * a; }
+}`);
+
+// Box: four long sides cut into slices so they can bend, plus the near end
+const boxMesh = [], SLICES = 14;
+for (const [nx, ny] of AXES) for (let i = 0; i < SLICES; i++) {
+  const p = (s, z) => [nx * .5 - ny * s, ny * .5 + nx * s, z, nx, ny, 0];
+  const a = i / SLICES, b = (i + 1) / SLICES;
+  boxMesh.push(...p(-.5, a), ...p(.5, a), ...p(.5, b), ...p(-.5, a), ...p(.5, b), ...p(-.5, b));
+}
+for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) boxMesh.push(x - .5, y - .5, 0, 0, 0, -1);
+
+const ballMesh = [];
+for (let i = 0; i < 18; i++) for (let j = 0; j < 28; j++) {
+  const p = (a, b) => {
+    const v = a / 18 * Math.PI, h = b / 28 * Math.PI * 2;
+    return [Math.sin(v) * Math.cos(h), Math.cos(v), Math.sin(v) * Math.sin(h)];
+  };
+  ballMesh.push(...p(i, j), ...p(i + 1, j), ...p(i + 1, j + 1), ...p(i, j), ...p(i + 1, j + 1), ...p(i, j + 1));
+}
+const starMesh = [];
+for (let i = 0; i < 420; i++) {
+  const a = rand(0, Math.PI * 2), r = rand(14, 95), z = rand(0, 170), s = rand(.015, .05);
+  for (const [e, w] of [[0, -1], [0, 1], [1, 1], [0, -1], [1, 1], [1, -1]])
+    starMesh.push(Math.cos(a) * r, Math.sin(a) * r, z, e, w, s);
+}
+
+const skyVao = vertexArray([[buffer([-1, -1, 3, -1, -1, 3]), [2]]]);
+const starVao = vertexArray([[buffer(starMesh), [3, 3]]]);
+const boxData = buffer(), dotData = buffer();
+const boxVao = vertexArray([[buffer(boxMesh), [3, 3]], [boxData, [4, 1], true]]);
+const ballVao = vertexArray([[buffer(ballMesh), [3]]]);
+const dotVao = vertexArray([[dotData, [4, 4, 1]]]);
+
+let lens, back, high, pitch, offset;
+function resize() {
+  const ratio = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight;
+  canvas.width = Math.round(W * ratio);
+  canvas.height = Math.round(H * ratio);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  const tall = H > W;
+  const focal = tall ? Math.min(W * 1.15, H * .8) : H * .95;
+  lens = [focal * 2 / W, focal * 2 / H];
+  back = tall ? 7.5 : 6.5;
+  high = tall ? 3.6 : 3.1;
+  pitch = .16;
+  offset = tall ? -.08 : -.02;
+}
+
+function use({ p, u }, frame) {
+  gl.useProgram(p);
+  for (const name in frame) if (u[name]) {
+    const v = frame[name];
+    if (typeof v === 'number') gl.uniform1f(u[name], v);
+    else gl[`uniform${v.length}fv`](u[name], v);
+  }
+}
+
+function draw() {
+  const right = [Math.cos(g.theta), Math.sin(g.theta)], up = [-right[1], right[0]];
+  const k = calm ? 0 : clamp(g.z / 150, 0, 1); // starts straight, then the course begins to wind
+  const p = Math.max(0, g.z) / SECTOR, n = Math.floor(p), t = clamp((p - n - .9) * 10, 0, 1), along = p - n;
+  const from = PALETTES[n % PALETTES.length], to = PALETTES[(n + 1) % PALETTES.length];
+  const [uFill, uEdge, uLow, uHigh, uPlanet] = from.map((c, i) => c.map((v, j) => lerp(v, to[i][j], t)));
+  const frame = {
+    uCam: [g.camX + up[0] * high, g.camY + up[1] * high, g.z - back], uPlayer: [g.x, g.y, g.z],
+    uRight: right, uUp: up, uLens: lens, uPitch: pitch, uShift: offset, uTime: g.t,
+    uBend: [k * Math.sin(g.z / 190) * .0022, k * Math.sin(g.z / 260 + 1) * .0016], uTwist: k * Math.sin(g.z / 330) * .004,
+    uFill, uEdge, uLow, uHigh, uPlanet,
+    uBall: [n % 2 ? -.42 : .42, lerp(.5, .42, along), lerp(.11, .2, along), Math.min(1, .25 + along * 12, (1 - along) * 12)],
+    uStreak: calm ? .1 : speedAt(g.mode === 'over' ? 0 : g.z) * .1, uFly: g.fly, uPixels: canvas.height / 2,
+  };
+
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.BLEND);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  use(sky, frame);
+  gl.bindVertexArray(skyVao);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  use(starry, frame);
+  gl.bindVertexArray(starVao);
+  gl.drawArrays(gl.TRIANGLES, 0, starMesh.length / 6);
+
+  gl.disable(gl.BLEND);
+  gl.enable(gl.DEPTH_TEST);
+  const seen = g.blocks.filter(q => q.z0 < g.z + VIEW && q.z1 > g.z - back);
+  fill(boxData, seen.flatMap(q => [q.x, q.y, q.z0, q.z1, q.flash]));
+  use(boxes, frame);
+  gl.bindVertexArray(boxVao);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, boxMesh.length / 6, seen.length);
+
+  // The glow goes behind the blob, its trail follows after
+  const alive = g.mode !== 'over';
+  const glow = alive ? [g.x, g.y, g.z, 1.7, ...ORANGE, .75, 1] : [];
+  const bits = g.bits.flatMap(b => [b.x, b.y, b.z, b.r * clamp(b.life + .3, 0, 1), ...b.color, clamp(b.life, 0, 1), 0]);
+  fill(dotData, glow.concat(bits));
+  gl.enable(gl.BLEND);
+  gl.depthMask(false);
+  use(dots, frame);
+  gl.bindVertexArray(dotVao);
+  if (alive) {
+    gl.disable(gl.DEPTH_TEST);
+    gl.drawArrays(gl.POINTS, 0, 1);
+    gl.enable(gl.DEPTH_TEST);
+  }
+  gl.drawArrays(gl.POINTS, alive ? 1 : 0, g.bits.length);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+
+  if (!alive) return;
+  gl.bindVertexArray(ballVao);
+  const ball = (a, b, z, scale, wobble, shade) => {
+    use(blob, { ...frame, uAt: [g.x + right[0] * a + up[0] * b, g.y + right[1] * a + up[1] * b, g.z + z],
+                uScale: scale, uWobble: wobble, uShade: shade, uLean: wobble ? g.lean : 0 });
+    gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
+  };
+  const bob = g.ground ? Math.abs(Math.sin(g.stride)) * .07 : 0;
+  const stretch = g.ground ? 0 : clamp(Math.abs(g.vy) * .012, 0, .2);
+  const wide = .33 * (1 + g.squash * .7 - stretch * .6), tall = .33 * (1 - g.squash * .7 + stretch);
+  ball(0, .1 + bob - g.squash * .12, 0, [wide, tall, wide], 1, 1);
+  for (const f of [0, Math.PI]) {
+    const swing = g.ground ? Math.sin(g.stride + f) : .5 * Math.cos(f);
+    const raise = g.ground ? Math.max(0, Math.cos(g.stride + f)) * .12 : .08;
+    ball(f ? .15 : -.15, -HALF + .08 + raise, swing * .2, [.095, .075, .13], 0, .92);
+  }
+}
+
+// ---------- Input ----------
+
+function press() { // jump, or start
+  if (g.mode === 'run') { g.buffer = .13; g.hold = true; }
+  else if (g.mode === 'ready' || g.over > .5) reset('run');
+}
+function release() { g.hold = false; }
+
+const SIDES = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 };
+const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'];
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const s = SIDES[e.code];
+  if (!s && !JUMPS.includes(e.code)) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  if (s) { g.steer = s; g.turned = 0; g.aim = null; } else press();
+});
+addEventListener('keyup', e => {
+  if (SIDES[e.code] === g.steer) g.steer = 0;
+  if (JUMPS.includes(e.code)) release();
+});
+addEventListener('blur', () => { g.steer = 0; release(); });
+
+// Touch: dragging moves the blob along with your finger. A quick tap is a short jump, a finger
+// that rests is a long one. While dragging, flick up or tap with a second finger to jump.
+let finger = null, jumper = null, resting = 0;
+canvas.addEventListener('pointerdown', e => {
+  if (g.mode !== 'run') return press();
+  if (finger) { jumper = e.pointerId; press(); return; }
+  finger = { id: e.pointerId, x: e.clientX, top: e.clientY, drag: false, used: false };
+  clearTimeout(resting);
+  resting = setTimeout(() => { if (finger && !finger.drag) { finger.used = true; press(); } }, 130);
+});
+addEventListener('pointermove', e => {
+  if (!finger || e.pointerId !== finger.id || g.mode !== 'run') return;
+  const dx = e.clientX - finger.x;
+  if (!finger.drag && Math.abs(dx) > 8) { finger.drag = true; clearTimeout(resting); }
+  if (finger.drag) {
+    if (g.aim === null) { g.aim = side(); finger.x = e.clientX; }
+    g.aim += (e.clientX - finger.x) * 11 / Math.min(innerWidth, 600);
+    finger.x = e.clientX;
+  }
+  if (e.clientY > finger.top) { if (e.clientY > finger.top + 12 && jumper === null) release(); finger.top = e.clientY; }
+  else if (e.clientY < finger.top - 34) {
+    clearTimeout(resting);
+    if (!g.hold || g.ground) press();
+    finger.used = true;
+    finger.top = e.clientY;
+  }
+});
+const letGo = tapped => e => {
+  if (e.pointerId === jumper) { jumper = null; release(); return; }
+  if (!finger || e.pointerId !== finger.id) return;
+  clearTimeout(resting);
+  if (tapped && !finger.drag && !finger.used) press();
+  finger = null;
+  g.aim = null;
+  if (jumper === null) release();
+};
+addEventListener('pointerup', letGo(true));
+addEventListener('pointercancel', letGo(false));
+
+// ---------- Loop ----------
+
+addEventListener('resize', resize);
+resize();
+reset('ready');
+
+let last = performance.now();
+function frame(now) {
+  const dt = clamp((now - last) / 1000, 0, .05);
+  last = now;
+  for (let left = dt; left > 1e-6; left -= 1 / 120) step(Math.min(left, 1 / 120));
+  animate(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+export { step, animate, draw, press, release, reset, side, speedAt }; // handy for testing
+export const state = () => g;
