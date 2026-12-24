@@ -7,12 +7,12 @@
 import { menuOpen } from './menu.js';
 
 const CELL = 2.2;           // width and height of a block
-const HALF = .36;           // half the size of the blob, for collisions
+const HALF = .36;           // half the size of the runner, for collisions
 const GRAVITY = 28;
-const JUMP = 12;            // holding jump keeps you in the air for .86 s
-const SHORT = 4;            // letting go early cuts the climb to this speed
+const JUMP = 13.5;          // a held jump goes 3.2 high, one and a half blocks
+const SHORT = 4.4;          // letting go early cuts the climb to this speed
 const TAP = .06;            // even the quickest tap climbs this long
-const AIR = 2 * JUMP / GRAVITY;
+const GAP = .86;            // gaps are measured against this many seconds of running
 const SLIDE = 9;            // sideways speed
 const VIEW = 150;           // how far ahead blocks are visible
 const SECTOR = 700;         // distance between colour changes
@@ -24,7 +24,7 @@ const PALETTES = [
   [[176, 38, 92], [255, 208, 196], [104, 22, 74], [22, 6, 30], [110, 196, 255]],
   [[104, 72, 204], [214, 226, 255], [58, 40, 128], [14, 8, 38], [126, 226, 190]],
 ].map(p => p.map(c => c.map(v => v / 255)));
-const ORANGE = [1, .57, .26], CREAM = [1, .945, .86];
+const YELLOW = [1, .8, .2], SHADE = [.8, .47, .1], DUST = [1, .945, .86];
 
 const AXES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rightOf = o => AXES[o], upOf = o => AXES[(o + 1) % 4];
@@ -75,7 +75,7 @@ function plan(kind) {
     const [cx, cy] = at(s, 0);
     node = { x: cx, y: cy, o, z0, z1, kind, side: s };
   } else { // jump over a gap
-    const z0 = end + v * AIR * rand(.3, lerp(.45, .66, hard)), z1 = z0 + len;
+    const z0 = end + v * GAP * rand(.3, lerp(.45, .66, hard)), z1 = z0 + len;
     const reach = Math.random() < .2 + hard * .4 ? 2 : 1;
     const a = kind === 'ahead' ? 0 : pick([-reach, 0, reach]);
     blocks.push(block(...at(a, 0), z0, z1, true));
@@ -125,7 +125,7 @@ function extend() {
 function reset(mode) {
   g = {
     mode, t: 0, z: 0, x: 0, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
-    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, fly: 0, over: 0,
+    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, fly: 0, over: 0,
     blocks: [], air: [], route: [], bits: [],
     theta: 0, turn: 0, camX: 0, camY: CELL / 2 + HALF, lean: 0,
   };
@@ -145,7 +145,7 @@ const score = () => Math.floor(Math.max(0, g.z) / 2);
 
 // ---------- Simulation ----------
 
-// Blocks the blob overlaps now, with how deep it is in sideways and upwards
+// Blocks the runner overlaps now, with how deep it is in sideways and upwards
 function touching() {
   const r = rightOf(g.o), u = upOf(g.o), found = [];
   for (const q of g.blocks) {
@@ -168,7 +168,7 @@ function shift(right, up) {
 function burst(n, color, power) {
   const u = upOf(g.o);
   for (let i = 0; i < n; i++) g.bits.push({
-    x: g.x - u[0] * HALF * .7, y: g.y - u[1] * HALF * .7, z: g.z, color, life: 1, r: rand(.04, .12),
+    x: g.x - u[0] * HALF * .7, y: g.y - u[1] * HALF * .7, z: g.z, color, life: 1, r: rand(.03, .08),
     vx: rand(-1, 1) * power + u[0] * power * .6, vy: rand(-1, 1) * power + u[1] * power * .6, vz: speedAt(g.z) * .7 + rand(-.6, 1) * power,
   });
 }
@@ -176,7 +176,7 @@ function burst(n, color, power) {
 function land(q) {
   if (!g.ground) {
     g.squash = clamp(-g.vy / 26, .15, .5);
-    burst(6, ORANGE, 2);
+    burst(6, DUST, 2);
   }
   q.flash = g.ground ? Math.max(q.flash, .3) : 1;
   g.ground = true; g.vy = 0; g.late = 0; g.fallen = 0;
@@ -196,21 +196,26 @@ function stick(q, s) {
 
 function step(dt) {
   g.t += dt;
-  const v = speedAt(g.z);
-  g.fly += (g.mode === 'over' ? 4 : v) * dt;
+  g.pace = Math.min(1, g.pace + dt * 3.5); // back up to speed after standing still
+  const v = speedAt(g.z) * g.pace;
+  g.fly += (g.mode === 'over' ? 4 : g.blocked ? 0 : v) * dt;
   if (g.mode === 'over') { g.over += dt; g.z += 3 * dt; return; }
-  g.stride += v * .8 * dt;
+  if (!g.blocked) g.stride += Math.min(v, 26) * .62 * dt;
   if (g.mode === 'ready') return;
+  const before = g.z;
   g.z += v * dt;
   g.buffer -= dt;
   extend();
 
-  // Running into the front of a block: a near miss slides past, a full hit ends the run
+  // Running into the front of a block: a near miss slides past, a full hit stops you there
+  // until you steer or jump clear
+  const stood = g.blocked;
+  g.blocked = false;
   for (const c of touching()) {
     if (c.above > 0 && c.deepUp < .6 && g.vy <= 0) { shift(0, c.deepUp); land(c.q); }
     else if (c.deepSide < .55) { shift(Math.sign(c.side) * c.deepSide, 0); g.vx = 0; }
-    else if (c.above > 0 && c.deepUp < .6) shift(0, c.deepUp);
-    else return finish();
+    else if (c.above > 0 && c.deepUp < .6 && !stood) shift(0, c.deepUp);
+    else { g.z = Math.max(before, c.q.z0 - .001); g.pace = 0; g.blocked = true; break; }
   }
 
   // Sideways, always gliding
@@ -257,7 +262,7 @@ const side = () => { const r = rightOf(g.o); return g.x * r[0] + g.y * r[1]; };
 
 function finish() {
   g.mode = 'over';
-  burst(26, ORANGE, 6);
+  burst(26, YELLOW, 6);
   const total = score(), record = total > best;
   if (record) {
     best = total;
@@ -274,9 +279,9 @@ function finish() {
 function animate(dt) { // things that only matter for looks
   const u = upOf(g.o);
   for (const q of g.blocks) q.flash *= Math.exp(-3.5 * dt);
-  if (g.mode !== 'over' && Math.random() < dt * 34) {
+  if (g.mode !== 'over' && !g.blocked && Math.random() < dt * 26) {
     const v = speedAt(g.z);
-    g.bits.push({ x: g.x + rand(-.15, .15), y: g.y + rand(-.15, .15), z: g.z - .25, r: rand(.05, .13), color: ORANGE,
+    g.bits.push({ x: g.x + rand(-.15, .15), y: g.y + rand(-.15, .15), z: g.z - .25, r: rand(.025, .06), color: YELLOW,
                   life: .9, vx: rand(-.4, .4) + u[0] * .3, vy: rand(-.4, .4) + u[1] * .3, vz: g.mode === 'run' ? v * .55 : -v * .45 });
   }
   for (const b of g.bits) {
@@ -288,7 +293,8 @@ function animate(dt) { // things that only matter for looks
   g.theta = lerp(g.theta, g.turn, 1 - Math.exp(-8 * dt));
   const ease = 1 - Math.exp(-11 * dt);
   if (g.fallen < 6) { g.camX = lerp(g.camX, g.x, ease); g.camY = lerp(g.camY, g.y, ease); }
-  g.lean = lerp(g.lean, clamp(g.vx * .045, -.45, .45), ease);
+  g.leap = lerp(g.leap, g.ground ? 0 : 1, 1 - Math.exp(-16 * dt));
+  g.lean = lerp(g.lean, clamp(g.vx * .035, -.35, .35), ease);
   if (g.mode === 'run') {
     scoreEl.textContent = `${score()} m`;
     if (g.z > 110) tipEl.style.opacity = 0;
@@ -378,19 +384,15 @@ void main() { vPos = aPos; gl_Position = vec4(aPos, 0., 1.); }`, `
 in vec2 vPos;
 out vec4 color;
 uniform vec4 uBall; // planet: position, size, fade
-float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-float noise(vec2 p) {
-  p += .0137; vec2 i = floor(p), f = clamp(p - i, 0., 1.); f = f * f * (3. - 2. * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y);
-}
+float puff(vec2 d, vec2 at, float size) { d -= at; return exp(-dot(d, d) / (size * size)); }
 void main() {
   // Direction in world terms, so the whole sky turns along with you
   vec2 s = vec2(vPos.x / uLens.x, (vPos.y - uShift) / uLens.y - tan(uPitch));
   vec2 d = uRight * s.x + uUp * s.y;
-  vec2 q = d * 2.2 + 7.;
-  float cloud = noise(q) * .5 + noise(q * 2.3 + 3.) * .3 + noise(q * 5.1) * .2;
-  vec3 c = mix(uLow, uHigh, smoothstep(0., 1.25, length(d - uBend * 90.)));
-  c += (uLow * 1.1 + uPlanet * .16) * smoothstep(.45, .85, cloud) * .55;
+  vec3 c = mix(uLow, uHigh, smoothstep(0., 1.3, length(d - uBend * 90.)));
+  // A few wide, soft clouds
+  c += uLow * (.55 * puff(d, vec2(-.75, .45), .55) + .45 * puff(d, vec2(.6, -.7), .6) + .35 * puff(d, vec2(.35, .95), .45));
+  c += uPlanet * .07 * puff(d, vec2(-.5, -.55), .6);
   vec2 b = (d - uBall.xy) / uBall.z;
   b = mat2(.94, -.34, .34, .94) * b;
   float r = length(b), aa = fwidth(r);
@@ -400,7 +402,7 @@ void main() {
   float ball = 1. - smoothstep(1. - aa, 1., r);
   vec3 n = vec3(b, sqrt(max(0., 1. - r * r)));
   float light = clamp(dot(n, normalize(vec3(-.55, .6, .6))), 0., 1.);
-  vec3 surface = uPlanet * (.85 + .2 * noise(vec2(b.x * 1.5, b.y * 9.)));
+  vec3 surface = uPlanet * (.92 + .06 * sin(b.y * 11. + .6 * sin(b.x * 2.)) + .04 * sin(b.y * 23.));
   vec3 planet = mix(uHigh, surface * 1.1, .12 + .88 * light);
   float front = step(b.y, 0.);
   vec3 ringColor = mix(uPlanet, vec3(1), .45);
@@ -454,14 +456,13 @@ in vec3 vWorld, vNormal;
 in vec4 vFace;
 in float vFlash;
 out vec4 color;
+uniform float uFade; // 0: draw the solid parts, 1: draw the see-through parts
 void main() {
-  // Whatever is right in front of the camera melts away, so it never hides the blob
+  // Whatever is right in front of the camera melts away, so it never hides the runner
   vec2 rel = vWorld.xy - uCam.xy;
   float near = vWorld.z - uCam.z;
-  if (dot(rel, uUp) > -2.2 && near < 5.5) {
-    float dots = fract(dot(floor(gl_FragCoord.xy), vec2(.7548, .5698)));
-    if (dots > (near - 3.) / 2.5) discard;
-  }
+  float solid = max(smoothstep(3., 5.5, near), smoothstep(-1.9, -2.3, dot(rel, uUp)));
+  if (uFade < .5 ? solid < .995 : solid >= .995 || solid < .01 || dot(vNormal, uCam - vWorld) < 0.) discard;
   vec2 e = min(vFace.xy, vFace.zw - vFace.xy), aa = fwidth(vFace.xy) + 1e-4;
   vec2 l = smoothstep(vec2(.055) - aa, vec2(.055) + aa, e);
   vec2 inner = smoothstep(vec2(.3) - aa, vec2(.3) + aa, e);
@@ -471,38 +472,35 @@ void main() {
   vec3 c = uFill * light * mix(.72, 1.05, inner.x * inner.y);
   c = mix(c, uEdge, vFlash * .45 * inner.x * inner.y);
   c = mix(c, uEdge * mix(.7, 1., light), line);
-  // The blob lights up what is around it and drops a shadow on what is below
+  // The runner drops a shadow on what is below
   vec3 to = uPlayer - vWorld;
-  c += vec3(1., .5, .18) * .55 * exp(-dot(to, to) * .28) * step(-.02, dot(to, vNormal));
   float below = dot(to.xy, uUp), flat_ = length(vec2(dot(to.xy, uRight), to.z));
-  c *= 1. - .6 * step(.7, up) * step(0., below) * smoothstep(.42, .22, flat_ / (1. + below * .12)) / (1. + below * .25);
+  c *= 1. - .6 * step(.7, up) * step(0., below) * smoothstep(.34, .2, flat_ / (1. + below * .12)) / (1. + below * .25);
   float fog = smoothstep(25., ${VIEW}., vWorld.z - uPlayer.z);
-  color = vec4(mix(c, uLow, fog * .92), 1.);
+  color = vec4(mix(c, uLow, fog * .92), 1.) * (uFade < .5 ? 1. : solid);
 }`);
 
-const blob = program(`
+// One part of the figure: a rounded, tapered stick between two points, in two flat tones
+const stick3d = program(`
 layout(location=0) in vec3 aPos;
-uniform vec3 uAt, uScale;
-uniform float uWobble, uLean;
+uniform vec3 uFrom, uTo;
+uniform vec2 uThick;
 out vec3 vN;
 void main() {
-  float w = 1. + uWobble * (.07 * sin(aPos.x * 3. + uTime * 5.) + .06 * sin(aPos.y * 4. - uTime * 7.) + .05 * sin(aPos.z * 5. + uTime * 6.));
-  vec3 p = aPos * w * uScale;
-  p.x += p.y * uLean;
-  vN = aPos;
-  gl_Position = project(vec3(uAt.xy + uRight * p.x + uUp * p.y, uAt.z + p.z));
+  vec3 y = uTo - uFrom;
+  y = dot(y, y) < 1e-8 ? vec3(uUp, 0.) : normalize(y);
+  vec3 x = normalize(cross(y, abs(y.z) > .9 ? vec3(uRight, 0.) : vec3(0., 0., 1.))), z = cross(x, y);
+  vec3 n = x * aPos.x + y * aPos.y + z * aPos.z;
+  vN = n;
+  gl_Position = project(aPos.y > 0. ? uTo + n * uThick.y : uFrom + n * uThick.x);
 }`, `
 in vec3 vN;
-uniform float uShade;
+uniform vec3 uLit, uShade;
 out vec4 color;
 void main() {
-  vec3 n = normalize(vN);
-  float light = clamp(dot(n, normalize(vec3(-.4, .75, -.55))), 0., 1.);
-  float rim = pow(1. - clamp(dot(n, normalize(vec3(0., .4, -.9))), 0., 1.), 2.5);
-  vec3 c = mix(vec3(.79, .27, .06), vec3(1., .57, .26), smoothstep(0., .55, light));
-  c = mix(c, vec3(1., .945, .86), smoothstep(.8, 1., light) * .9);
-  c += vec3(1., .55, .25) * rim * .35;
-  color = vec4(c * uShade, 1.);
+  float light = dot(normalize(vN), normalize(vec3(uUp * .8 - uRight * .55, -.35)));
+  float aa = fwidth(light);
+  color = vec4(mix(uShade, uLit, smoothstep(-aa, aa, light - .02)), 1.);
 }`);
 
 const dots = program(`
@@ -557,9 +555,9 @@ const boxVao = vertexArray([[buffer(boxMesh), [3, 3]], [boxData, [4, 1], true]])
 const ballVao = vertexArray([[buffer(ballMesh), [3]]]);
 const dotVao = vertexArray([[dotData, [4, 4, 1]]]);
 
-let lens, back, high, pitch, offset;
+let lens, back, high, pitch, offset, sharpest = 3;
 function resize() {
-  const ratio = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight;
+  const ratio = Math.min(devicePixelRatio || 1, sharpest), W = innerWidth, H = innerHeight;
   canvas.width = Math.round(W * ratio);
   canvas.height = Math.round(H * ratio);
   gl.viewport(0, 0, canvas.width, canvas.height);
@@ -613,44 +611,72 @@ function draw() {
   gl.enable(gl.DEPTH_TEST);
   const seen = g.blocks.filter(q => q.z0 < g.z + VIEW && q.z1 > g.z - back);
   fill(boxData, seen.flatMap(q => [q.x, q.y, q.z0, q.z1, q.flash]));
-  use(boxes, frame);
+  use(boxes, { ...frame, uFade: 0 });
   gl.bindVertexArray(boxVao);
   gl.drawArraysInstanced(gl.TRIANGLES, 0, boxMesh.length / 6, seen.length);
 
-  // The glow goes behind the blob, its trail follows after
   const alive = g.mode !== 'over';
-  const glow = alive ? [g.x, g.y, g.z, 1.7, ...ORANGE, .75, 1] : [];
   const bits = g.bits.flatMap(b => [b.x, b.y, b.z, b.r * clamp(b.life + .3, 0, 1), ...b.color, clamp(b.life, 0, 1), 0]);
-  fill(dotData, glow.concat(bits));
+  fill(dotData, bits);
   gl.enable(gl.BLEND);
   gl.depthMask(false);
   use(dots, frame);
   gl.bindVertexArray(dotVao);
-  if (alive) {
-    gl.disable(gl.DEPTH_TEST);
-    gl.drawArrays(gl.POINTS, 0, 1);
-    gl.enable(gl.DEPTH_TEST);
-  }
-  gl.drawArrays(gl.POINTS, alive ? 1 : 0, g.bits.length);
+  gl.drawArrays(gl.POINTS, 0, g.bits.length);
   gl.depthMask(true);
   gl.disable(gl.BLEND);
 
-  if (!alive) return;
+  if (alive) drawFigure(frame, right, up);
+
+  // Blocks close to the camera, see-through, over everything else
+  gl.enable(gl.BLEND);
+  gl.depthMask(false);
+  use(boxes, { ...frame, uFade: 1 });
+  gl.bindVertexArray(boxVao);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, boxMesh.length / 6, seen.length);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+}
+
+// The runner: a loose head, a wedge of a body and long limbs, posed from the running cycle
+function drawFigure(frame, right, up) {
+  const THIGH = .32, SHIN = .33, FOOT = .034;
+  const still = g.blocked ? 1 : 0, mixIn = (run, leap, stand) => lerp(lerp(run, leap, g.leap), stand, still * (1 - g.leap));
+  const legs = [0, 1].map(i => {
+    const p = g.stride + i * Math.PI, side = i ? 1 : -1;
+    const hip = mixIn(.25 + .85 * Math.sin(p), i ? 1.15 : -.55, side * .06);
+    const knee = mixIn(.25 + 1.35 * Math.max(0, Math.cos(p)), i ? 1.2 : .7, .08);
+    const kneeAt = [-Math.cos(hip) * THIGH, Math.sin(hip) * THIGH];
+    const footAt = [kneeAt[0] - Math.cos(hip - knee) * SHIN, kneeAt[1] + Math.sin(hip - knee) * SHIN];
+    return { side, kneeAt, footAt, swing: mixIn(-.9 * Math.sin(p), i ? -1.3 : 1.2, 0), elbow: mixIn(1.5, .7, .25) };
+  });
+  const dip = 1 - clamp(g.squash, -.2, .5) * .7;
+  const hips = Math.max(...legs.map(l => -l.footAt[0])) + FOOT; // the lowest foot touches the ground
+  // a: to the right, b: height above the ground, c: forward
+  const at = (a, b, c) => {
+    b *= dip;
+    a += b * g.lean;
+    b -= HALF;
+    return [g.x + right[0] * a + up[0] * b, g.y + right[1] * a + up[1] * b, g.z + c];
+  };
   gl.bindVertexArray(ballVao);
-  const ball = (a, b, z, scale, wobble, shade) => {
-    use(blob, { ...frame, uAt: [g.x + right[0] * a + up[0] * b, g.y + right[1] * a + up[1] * b, g.z + z],
-                uScale: scale, uWobble: wobble, uShade: shade, uLean: wobble ? g.lean : 0 });
+  const part = (from, to, thickFrom, thickTo) => {
+    use(stick3d, { ...frame, uFrom: from, uTo: to, uThick: [thickFrom, thickTo], uLit: YELLOW, uShade: SHADE });
     gl.drawArrays(gl.TRIANGLES, 0, ballMesh.length / 3);
   };
-  const bob = g.ground ? Math.abs(Math.sin(g.stride)) * .07 : 0;
-  const stretch = g.ground ? 0 : clamp(Math.abs(g.vy) * .012, 0, .2);
-  const wide = .33 * (1 + g.squash * .7 - stretch * .6), tall = .33 * (1 - g.squash * .7 + stretch);
-  ball(0, .1 + bob - g.squash * .12, 0, [wide, tall, wide], 1, 1);
-  for (const f of [0, Math.PI]) {
-    const swing = g.ground ? Math.sin(g.stride + f) : .5 * Math.cos(f);
-    const raise = g.ground ? Math.max(0, Math.cos(g.stride + f)) * .12 : .08;
-    ball(f ? .15 : -.15, -HALF + .08 + raise, swing * .2, [.095, .075, .13], 0, .92);
+  const tilt = mixIn(.12, .06, 0), chest = hips + .36;
+  for (const l of legs) {
+    const x = l.side * .05, knee = at(x, hips + l.kneeAt[0], l.kneeAt[1]);
+    part(at(x, hips, 0), knee, .036, .036);
+    part(knee, at(x, hips + l.footAt[0], l.footAt[1]), .036, FOOT);
+    const ax = l.side * .16, sh = chest - .02, a = l.swing, b = a + l.elbow;
+    const elbow = at(ax + l.side * .035, sh - Math.cos(a) * .18, tilt + Math.sin(a) * .18);
+    part(at(ax, sh, tilt), elbow, .03, .028);
+    part(elbow, at(ax + l.side * .02, sh - Math.cos(a) * .18 - Math.cos(b) * .17, tilt + Math.sin(a) * .18 + Math.sin(b) * .17), .028, .026);
   }
+  part(at(0, hips, 0), at(0, chest - .09, tilt), .036, .165);
+  const head = at(0, chest + .26, tilt + .06);
+  part(head, head, .105, .105);
 }
 
 // ---------- Input ----------
@@ -677,7 +703,7 @@ addEventListener('keyup', e => {
 });
 addEventListener('blur', () => { g.steer = 0; release(); });
 
-// Touch: dragging moves the blob along with your finger. A quick tap is a short jump, a finger
+// Touch: dragging moves the runner along with your finger. A quick tap is a short jump, a finger
 // that rests is a long one. While dragging, flick up or tap with a second finger to jump.
 let finger = null, jumper = null, resting = 0;
 canvas.addEventListener('pointerdown', e => {
@@ -722,9 +748,12 @@ addEventListener('resize', resize);
 resize();
 reset('ready');
 
-let last = performance.now();
+let last = performance.now(), slow = 0;
 function frame(now) {
   const dt = clamp((now - last) / 1000, 0, .05);
+  // Use the screen's full sharpness, unless the device cannot keep up
+  slow = clamp(slow + (now - last > 24 && now - last < 200 ? 1 : -.5), 0, 60);
+  if (slow === 60 && sharpest > 1.5) { sharpest = Math.min(sharpest, devicePixelRatio || 1) - .5; slow = 0; resize(); }
   last = now;
   if (menuOpen()) return requestAnimationFrame(frame); // paused
   for (let left = dt; left > 1e-6; left -= 1 / 120) step(Math.min(left, 1 / 120));
