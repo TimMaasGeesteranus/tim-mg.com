@@ -214,7 +214,8 @@ function stick(q, s) {
   g.vy = -8;
   land(q);
   g.vx = 0;
-  g.turned = g.steer; // a key or stick still held does nothing until it is let go or reversed
+  g.turned = g.steer; // a key still held does nothing until it is pressed again, a stick only pauses
+  g.turnedAt = g.t;
 }
 
 function step(dt) {
@@ -242,7 +243,9 @@ function step(dt) {
   }
 
   // Sideways, always gliding
-  if (g.turned && (Math.abs(g.steer) < .3 || g.steer * g.turned < 0)) g.turned = 0;
+  if (steerer) g.steer = steerer.push; // also right after a restart, with the thumb still down
+  if (g.turned && (Math.abs(g.steer) < .3 || g.steer * g.turned < 0
+    || steerer && (g.t - g.turnedAt > .3 || Math.abs(g.steer - g.turned) > .25))) g.turned = 0;
   let want = g.turned || g.both > .05 && !g.ground ? 0 : g.steer * SLIDE; // both keys: straight on
   g.vx = lerp(g.vx, want, 1 - Math.exp(-13 * dt));
   shift(g.vx * dt, 0);
@@ -832,13 +835,13 @@ addEventListener('blur', () => { for (const who of race.views?.map(v => v.state)
 // go further. In the air a tap is a 360, a swipe down a backflip and a swipe up a board grab.
 const REACH = 42; // how far the knob moves, in pixels
 const stickEl = document.getElementById('stick'), knob = stickEl.firstElementChild;
-function moveStick(x, y) {
-  let dx = x - steerer.x, dy = y - steerer.y;
+function moveStick(x) {
+  let dx = x - steerer.x;
   if (Math.abs(dx) > REACH) { steerer.x = x - Math.sign(dx) * REACH; dx = Math.sign(dx) * REACH; } // trails along, so turning back is instant
-  const far = Math.max(1, Math.hypot(dx, dy) / REACH);
-  knob.style.transform = `translate(${dx / far}px, ${dy / far}px)`;
+  knob.style.transform = `translateX(${dx}px)`; // only sideways counts, so only sideways shows
   const push = dx / REACH;
-  g.steer = Math.abs(push) < .12 ? 0 : push;
+  steerer.push = Math.abs(push) < .12 ? 0 : push;
+  g.steer = steerer.push;
 }
 function takeStick(e) {
   const rest = stickEl.getBoundingClientRect();
@@ -847,7 +850,7 @@ function takeStick(e) {
   steerer = on ? { id: e.pointerId, x, y } : { id: e.pointerId, x: e.clientX, y: e.clientY }; // beside it: it comes to the thumb
   stickEl.style.transform = on ? '' : `translate(${e.clientX - x}px, ${e.clientY - y}px)`;
   stickEl.classList.add('held');
-  moveStick(e.clientX, e.clientY);
+  moveStick(e.clientX);
 }
 function dropStick() {
   steerer = null;
@@ -863,14 +866,14 @@ canvas.addEventListener('pointerdown', e => {
   if (race.views) return race.start();
   const running = g.mode === 'run';
   if (!running) press();
-  if (e.clientX >= innerWidth / 2) takeStick(e);
+  if (e.clientX >= innerWidth / 2 && !steerer) takeStick(e); // a second finger there jumps
   else if (running) {
     jumper = { id: e.pointerId, y: e.clientY, at: e.timeStamp, jumps: g.jumps, air: !g.ground, swiped: false };
     press(false);
   }
 });
 addEventListener('pointermove', e => {
-  if (e.pointerId === steerer?.id) return moveStick(e.clientX, e.clientY);
+  if (e.pointerId === steerer?.id) return moveStick(e.clientX);
   if (g.mode !== 'run') return;
   if (e.pointerId === jumper?.id && !jumper.swiped && Math.abs(e.clientY - jumper.y) > 40) {
     jumper.swiped = true;
@@ -889,6 +892,11 @@ const letGo = tapped => e => {
 };
 addEventListener('pointerup', letGo(true));
 addEventListener('pointercancel', letGo(false));
+for (const type of ['touchend', 'touchcancel']) addEventListener(type, e => { // nothing left on the screen: forget all fingers
+  if (e.touches.length) return;
+  if (steerer) dropStick();
+  if (jumper) { jumper = null; release(); }
+});
 
 // ---------- Loop ----------
 
