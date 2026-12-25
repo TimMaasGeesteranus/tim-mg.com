@@ -214,8 +214,7 @@ function stick(q, s) {
   g.vy = -8;
   land(q);
   g.vx = 0;
-  g.turned = g.steer; // a key still held does nothing until it is pressed again, a stick only pauses
-  g.turnedAt = g.t;
+  g.turned = steerer ? 0 : g.steer; // a key still held does nothing until it is pressed again; a stick just goes on
 }
 
 function step(dt) {
@@ -244,10 +243,9 @@ function step(dt) {
 
   // Sideways, always gliding
   if (steerer) g.steer = steerer.push; // also right after a restart, with the thumb still down
-  if (g.turned && (Math.abs(g.steer) < .3 || g.steer * g.turned < 0
-    || steerer && (g.t - g.turnedAt > .3 || Math.abs(g.steer - g.turned) > .25))) g.turned = 0;
+  if (g.turned && (Math.abs(g.steer) < .3 || g.steer * g.turned < 0)) g.turned = 0;
   let want = g.turned || g.both > .05 && !g.ground ? 0 : g.steer * SLIDE; // both keys: straight on
-  g.vx = lerp(g.vx, want, 1 - Math.exp(-13 * dt));
+  g.vx = lerp(g.vx, want, 1 - Math.exp(-(steerer ? 8 : 13) * dt));
   shift(g.vx * dt, 0);
   for (const c of touching()) {
     if (c.above > 0 && c.deepUp < .15) { shift(0, c.deepUp); continue; }
@@ -833,14 +831,16 @@ addEventListener('blur', () => { for (const who of race.views?.map(v => v.state)
 // Touch: the right half of the screen steers, the left half jumps, each with its own finger.
 // Right: a joystick; the further it is pushed, the faster he slides. Left: touch to jump, hold to
 // go further. In the air a tap is a 360, a swipe down a backflip and a swipe up a board grab.
-const REACH = 42; // how far the knob moves, in pixels
+const REACH = 48; // how far the knob moves, in pixels
+const CALM = .85; // full push, as a part of the speed that the arrow keys give
 const stickEl = document.getElementById('stick'), knob = stickEl.firstElementChild;
 function moveStick(x) {
   let dx = x - steerer.x;
   if (Math.abs(dx) > REACH) { steerer.x = x - Math.sign(dx) * REACH; dx = Math.sign(dx) * REACH; } // trails along, so turning back is instant
   knob.style.transform = `translateX(${dx}px)`; // only sideways counts, so only sideways shows
   const push = dx / REACH;
-  steerer.push = Math.abs(push) < .12 ? 0 : push;
+  // Gentle near the middle, for small corrections
+  steerer.push = Math.abs(push) < .1 ? 0 : Math.sign(push) * Math.abs(push) ** 1.5 * CALM;
   g.steer = steerer.push;
 }
 function takeStick(e) {
