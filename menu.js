@@ -3,7 +3,8 @@ import { firebaseConfig } from './firebase-config.js';
 
 const GAMES = [
   { name: 'Play alone', note: 'How far can you get?', page: './' },
-  { name: 'Two players', note: 'One keyboard, split screen', page: './#duo' },
+  // Needs a keyboard, so not on phones and tablets
+  ...(matchMedia('(pointer: coarse)').matches ? [] : [{ name: 'Two players', note: 'One keyboard, split screen', page: './#duo' }]),
   firebaseConfig
     ? { name: 'Race friends', note: 'Online, everyone on their own device', page: './#race' }
     : { name: 'Race friends', note: 'Coming soon' },

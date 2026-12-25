@@ -934,7 +934,7 @@ export const state = () => g;
 
 const visit = () => {
   if (/^#race/.test(location.hash)) import('./race.js');
-  else if (location.hash === '#duo') import('./duo.js');
+  else if (location.hash === '#duo' && !coarse) import('./duo.js');
   else if (firebaseConfig && !race.on) import('./board.js').then(board => { if (location.hash === '#top') board.open(); });
 };
 addEventListener('hashchange', visit);

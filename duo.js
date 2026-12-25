@@ -79,6 +79,6 @@ race.views = views;
 resize();
 document.getElementById('score').textContent = '';
 say('Two players', 'Same course, same time. Whoever gets furthest wins.',
-  matchMedia('(any-hover: hover)').matches ? 'Press space to start' : 'You need a keyboard for this. Press space to start');
+  'Press space to start');
 
 export const peek = () => ({ phase, views }); // handy for testing
