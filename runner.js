@@ -149,7 +149,7 @@ export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 
   g = {
     random: seeded(seed),
     mode, t: 0, z: 0, x, y: CELL / 2 + HALF, o: 0, vx: 0, vy: 0, ground: true, late: 0, fallen: 0,
-    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, pitch: 0, trick: null, special: null, untilTrick: 3, keys: { '-1': false, 1: false }, both: 0, grabFor: 0, grab: 0, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
+    buffer: 0, hold: false, climb: 0, steer: 0, aim: null, turned: 0, squash: 0, stride: 0, pace: 1, blocked: false, leap: 0, pitch: 0, trick: null, special: null, untilTrick: 3, jumps: 0, keys: { '-1': false, 1: false }, both: 0, grabFor: 0, grab: 0, facing: mode === 'ready' ? 1 : 0, fly: 0, over: 0,
     blocks: [], air: [], route: [],
     theta: 0, turn: 0, camX: x, camY: CELL / 2 + HALF, lean: 0,
   };
@@ -161,6 +161,7 @@ export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 
   if (race.on) return;
   messageEl.classList.toggle('on', mode === 'ready');
   if (mode === 'ready') messageEl.children[1].textContent = coarse ? 'Tap to start' : 'Press space to start';
+  if (mode === 'ready') messageEl.children[2].textContent = coarse ? 'Right thumb steers, left thumb jumps' : '';
 }
 
 export const play = who => { g = who; }; // everything below acts on this runner
@@ -257,7 +258,7 @@ function step(dt) {
 
   // Up and down
   if (g.ground && g.buffer > 0) {
-    g.vy = JUMP; g.climb = 0; g.ground = false; g.buffer = 0; g.squash = -.35; g.fallen = 0; g.late = 1;
+    g.vy = JUMP; g.climb = 0; g.ground = false; g.buffer = 0; g.squash = -.35; g.fallen = 0; g.late = 1; g.jumps++;
     if (!g.trick && Math.random() < .5) startTrick(g);
   }
   if (g.ground) {
@@ -783,10 +784,10 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
 
 // ---------- Input ----------
 
-function press() { // jump, or start
+function press(turn = true) { // jump, or start
   if (race.on && g.mode !== 'run' || solo.busy) return;
   if (g.mode === 'run') {
-    trySpecial('spin'); // jump again in the air: a 360
+    if (turn) trySpecial('spin'); // jump again in the air: a 360
     g.buffer = .13;
     g.hold = true;
   }
@@ -827,51 +828,43 @@ addEventListener('keyup', e => {
 });
 addEventListener('blur', () => { for (const who of race.views?.map(v => v.state) || [g]) { who.steer = 0; who.hold = false; who.keys = { '-1': false, 1: false }; } });
 
-// Touch: dragging moves the runner along with your finger. A quick tap is a short jump, a finger
-// that rests is a long one. While dragging, flick up or tap with a second finger to jump.
-// In the air, another tap is a 360 a swipe down is a backflip and a swipe up a board grab.
-let finger = null, jumper = null, resting = 0;
+// Touch: the right half of the screen steers, the left half jumps, each with its own finger.
+// Right: drag, and the runner moves along. Left: touch to jump, hold to go further. In the air a
+// tap is a 360, a swipe down a backflip and a swipe up a board grab.
+let steerer = null, jumper = null;
+canvas.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); // no zoom or magnifier
 canvas.addEventListener('pointerdown', e => {
   if (race.views) return race.start();
-  if (g.mode !== 'run') return press();
-  if (finger) { jumper = e.pointerId; press(); return; }
-  finger = { id: e.pointerId, x: e.clientX, top: e.clientY, peak: e.clientY, drag: false, used: false };
-  clearTimeout(resting);
-  resting = setTimeout(() => { if (finger && !finger.drag) { finger.used = true; press(); } }, 130);
+  const running = g.mode === 'run';
+  if (!running) press();
+  if (e.clientX >= innerWidth / 2) steerer = { id: e.pointerId, x: e.clientX };
+  else if (running) {
+    jumper = { id: e.pointerId, y: e.clientY, at: e.timeStamp, jumps: g.jumps, air: !g.ground, swiped: false };
+    press(false);
+  }
 });
 addEventListener('pointermove', e => {
-  if (!finger || e.pointerId !== finger.id || g.mode !== 'run') return;
-  const dx = e.clientX - finger.x;
-  if (!finger.drag && Math.abs(dx) > 8) { finger.drag = true; clearTimeout(resting); }
-  if (finger.drag) {
-    if (g.aim === null) { g.aim = side(); finger.x = e.clientX; }
-    g.aim += (e.clientX - finger.x) * 11 / Math.min(innerWidth, 600);
-    finger.x = e.clientX;
-  }
-  finger.peak = Math.min(finger.peak, e.clientY);
-  if (e.clientY > finger.peak + 45) { // swipe down in the air: a backflip
-    trySpecial('back');
-    clearTimeout(resting);
-    finger.used = true;
-    finger.peak = e.clientY;
-  }
-  if (e.clientY > finger.top) { if (e.clientY > finger.top + 12 && jumper === null) release(); finger.top = e.clientY; }
-  else if (e.clientY < finger.top - 34) {
-    clearTimeout(resting);
-    if (g.ground || !g.hold && g.vy <= -9) { press(); finger.jumped = true; }
-    else if (!finger.jumped) g.grabFor = .5; // up while in the air, not the flick that jumped: a board grab
-    finger.used = true;
-    finger.top = e.clientY;
+  if (g.mode !== 'run') return;
+  if (e.pointerId === steerer?.id) {
+    if (g.aim === null) g.aim = side();
+    g.aim += (e.clientX - steerer.x) * 13 / Math.min(innerWidth, 600);
+    steerer.x = e.clientX;
+  } else if (e.pointerId === jumper?.id && !jumper.swiped && Math.abs(e.clientY - jumper.y) > 40) {
+    jumper.swiped = true;
+    if (e.clientY > jumper.y) trySpecial('back');
+    else if (!g.ground) g.grabFor = .5;
   }
 });
 const letGo = tapped => e => {
-  if (e.pointerId === jumper) { jumper = null; release(); return; }
-  if (!finger || e.pointerId !== finger.id) return;
-  clearTimeout(resting);
-  if (tapped && !finger.drag && !finger.used) press();
-  finger = null;
-  g.aim = null;
-  if (jumper === null) release();
+  if (e.pointerId === steerer?.id) {
+    steerer = null;
+    g.aim = null;
+  } else if (e.pointerId === jumper?.id) {
+    // A quick tap that began in the air and did not become the next jump
+    if (tapped && jumper.air && !jumper.swiped && jumper.jumps === g.jumps && e.timeStamp - jumper.at < 300) trySpecial('spin');
+    jumper = null;
+    release();
+  }
 };
 addEventListener('pointerup', letGo(true));
 addEventListener('pointercancel', letGo(false));
