@@ -1,4 +1,5 @@
 // Two players on one keyboard: a split screen over the same course. Left is WASD, right the arrows.
+import { el, button, goHome } from './ui.js';
 import { race, COLORS, reset, resize, state } from './runner.js';
 
 const COUNTDOWN = 3;
@@ -15,6 +16,9 @@ const say = (...lines) => {
   message.classList.toggle('on', lines.length > 0);
   if (lines.length) for (let i = 0; i < 3; i++) message.children[i].textContent = lines[i] || '';
 };
+
+// Before and after a race
+const choices = message.appendChild(el('div', { className: 'choices' }, button('Start', () => race.start()), button('Back', goHome, true)));
 
 const screen = document.body.insertBefore(document.createElement('div'), message);
 screen.id = 'duo';
@@ -46,6 +50,8 @@ race.start = () => {
     line();
   }
   phase = 'countdown';
+  choices.hidden = true;
+  document.activeElement?.blur();
   left = COUNTDOWN;
 };
 race.finished = d => { views.find(v => v.state === state()).out = d; };
@@ -68,6 +74,8 @@ race.frame = dt => {
     for (const v of views) v.label.textContent = `${v.wins} ${v.wins === 1 ? 'win' : 'wins'}`;
     say(winner ? `${winner.name} wins!` : 'A tie!', 'Press space to race again');
     phase = 'done';
+    choices.children[0].textContent = 'Race again';
+    choices.hidden = false;
     left = .8;
   } else if (phase === 'done') { // the winner rolls to a stop and waves
     for (const v of views) if (v.state.mode === 'run' && v.state.ground) v.state.mode = 'ready';

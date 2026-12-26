@@ -1,4 +1,4 @@
-// Talks to Firebase: the all-time leaderboard, and one room per race with up to eight players,
+// Talks to Firebase: the all-time leaderboard, and one room per race with up to ten players,
 // each writing only their own data.
 import { firebaseConfig } from './firebase-config.js';
 
@@ -35,7 +35,7 @@ export async function saveScore(name, d) {
 }
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
-export const PLACES = 8;
+export const PLACES = 10;
 const sdk = () => Promise.all(['firebase-app.js', 'firebase-auth.js', 'firebase-database.js'].map(file => import(SDK + file)));
 
 // on: { players, race, pos, place } are called whenever that part of the room changes
@@ -51,21 +51,23 @@ export async function join(code, name, on) {
   let ahead = 0, place = null, me = { uid, name }, left = false;
   db.onValue(db.ref(base, '.info/serverTimeOffset'), s => { ahead = s.val() || 0; });
 
-  async function sitDown() { // take the first free place
+  // A place is also a colour, so nobody shares one. The database settles who was first.
+  async function take(k) {
+    const ref = at(`players/${k}`);
+    try {
+      const { committed } = await db.runTransaction(ref, now => !now || now.uid === uid ? me : undefined, { applyLocally: false });
+      if (!committed) return false;
+    } catch { return false; }
+    await db.onDisconnect(at(`pos/${k}`)).remove();
+    await db.onDisconnect(ref).remove();
+    return true;
+  }
+  async function sitDown() { // the place you had, or else the first free one
     const taken = (await db.get(at('players'))).val() || {};
-    const mine = Object.keys(taken).find(k => taken[k].uid === uid);
+    const mine = Object.keys(taken).find(k => taken[k]?.uid === uid) ?? place;
     const order = [...Array(PLACES).keys()].map(String).filter(k => k === mine || !taken[k]);
-    if (mine) order.sort((a, b) => (b === mine) - (a === mine));
-    for (const k of order) {
-      const ref = at(`players/${k}`);
-      try {
-        const { committed } = await db.runTransaction(ref, now => !now || now.uid === uid ? me : undefined, { applyLocally: false });
-        if (!committed) continue;
-      } catch { continue; }
-      await db.onDisconnect(at(`pos/${k}`)).remove();
-      await db.onDisconnect(ref).remove();
-      return k;
-    }
+    order.sort((a, b) => (b === mine) - (a === mine));
+    for (const k of order) if (await take(k)) return k;
     return null;
   }
 
@@ -96,6 +98,16 @@ export async function join(code, name, on) {
     now: () => Date.now() + ahead,
     update,
     send: text => { if (place !== null) db.set(at(`pos/${place}`), text).catch(() => {}); },
+    async move(k) { // change colour, if it is still free
+      const old = place;
+      if (k === old || !await take(k)) return;
+      place = k;
+      on.place(k);
+      for (const path of [`players/${old}`, `pos/${old}`]) {
+        db.onDisconnect(at(path)).cancel().catch(() => {});
+        await db.remove(at(path)).catch(err => console.warn(err.message));
+      }
+    },
     // Only one of several people pressing start at once wins; the rules refuse the others
     start: (n, seed, wait) => db.set(at('race'), { n, seed, at: Math.round(Date.now() + ahead + wait), by: place }),
     async leave() {

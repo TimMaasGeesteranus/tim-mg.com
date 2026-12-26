@@ -18,7 +18,7 @@
       "$code": {
         ".read": "auth != null",
         "race": {
-          ".write": "auth != null && $code.matches(/^[A-HJ-NP-Z2-9]{5}$/) && newData.exists() && newData.child('by').isString() && newData.child('by').val().matches(/^[0-7]$/) && root.child('rooms').child($code).child('players').child(newData.child('by').val()).child('uid').val() === auth.uid",
+          ".write": "auth != null && $code.matches(/^[A-HJ-NP-Z2-9]{5}$/) && newData.exists() && newData.child('by').isString() && newData.child('by').val().matches(/^[0-9]$/) && root.child('rooms').child($code).child('players').child(newData.child('by').val()).child('uid').val() === auth.uid",
           ".validate": "newData.hasChildren(['n', 'seed', 'at', 'by']) && newData.child('n').val() === (data.exists() ? data.child('n').val() + 1 : 1) && newData.child('at').val() > now && newData.child('at').val() < now + 15000 && (!data.exists() || now > data.child('at').val())",
           "n": { ".validate": "newData.isNumber()" },
           "seed": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 4294967296" },
@@ -28,7 +28,7 @@
         },
         "players": {
           "$slot": {
-            ".write": "auth != null && $code.matches(/^[A-HJ-NP-Z2-9]{5}$/) && $slot.matches(/^[0-7]$/) && (!data.exists() || data.child('uid').val() === auth.uid) && (!newData.exists() || newData.child('uid').val() === auth.uid)",
+            ".write": "auth != null && $code.matches(/^[A-HJ-NP-Z2-9]{5}$/) && $slot.matches(/^[0-9]$/) && (!data.exists() || data.child('uid').val() === auth.uid) && (!newData.exists() || newData.child('uid').val() === auth.uid)",
             ".validate": "newData.hasChildren(['uid', 'name'])",
             "uid": { ".validate": "newData.val() === auth.uid" },
             "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 12" },
@@ -39,7 +39,7 @@
         },
         "pos": {
           "$slot": {
-            ".write": "auth != null && $slot.matches(/^[0-7]$/) && (root.child('rooms').child($code).child('players').child($slot).child('uid').val() === auth.uid || (!newData.exists() && !root.child('rooms').child($code).child('players').child($slot).exists()))",
+            ".write": "auth != null && $slot.matches(/^[0-9]$/) && (root.child('rooms').child($code).child('players').child($slot).child('uid').val() === auth.uid || (!newData.exists() && !root.child('rooms').child($code).child('players').child($slot).exists()))",
             ".validate": "newData.isString() && newData.val().length <= 80"
           }
         }

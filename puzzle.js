@@ -1,6 +1,5 @@
 // Planet puzzle: a deck of 81 planets, one for every mix of colour, rings, size and fill.
 // Any three cards are a set when each property is all alike or all different.
-import { menuOpen } from './menu.js';
 
 const ROWS = 3, COLS = 4; // on upright screens the page lays this out turned a quarter
 const POINTS = 10;
@@ -274,7 +273,7 @@ function welcome() {
 let last = performance.now();
 setInterval(() => {
   const now = performance.now();
-  if (playing && !menuOpen() && !document.hidden) elapsed += Math.min(now - last, 1000);
+  if (playing && !document.hidden) elapsed += Math.min(now - last, 1000);
   last = now;
   $('time').textContent = clock(elapsed);
 }, 200);

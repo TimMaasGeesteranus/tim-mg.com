@@ -1,7 +1,8 @@
 // Racing friends: a room behind a link, a shared countdown, and the others as see-through aliens.
+import { el, button, goHome } from './ui.js';
 import { firebaseConfig } from './firebase-config.js';
 import { join, PLACES } from './net.js';
-import { race, COLORS, reset, go, finish, follow, score, speedAt, state, startTrick, startSpecial, doTricks } from './runner.js';
+import { race, COLORS, COLOR_NAMES, reset, go, finish, follow, score, speedAt, state, startTrick, startSpecial, doTricks } from './runner.js';
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0, O, 1 or I
 const COUNTDOWN = 5000, SEND_EVERY = .1, SILENT = 8, IDLE = 10;
@@ -24,8 +25,7 @@ const say = (title, line = '') => {
 };
 
 let code = /^#race=([A-HJ-NP-Z2-9]{5})$/.exec(location.hash.toUpperCase().replace('#RACE', '#race'))?.[1];
-const invited = Boolean(code);
-code ||= Array.from(crypto.getRandomValues(new Uint8Array(5)), n => LETTERS[n % 32]).join('');
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), n => LETTERS[n % 32]).join('');
 let name = '';
 try { name = localStorage.getItem('race-name') || ''; } catch {}
 
@@ -36,23 +36,35 @@ let sinceSent = 0, idle = 0, listed = '';
 
 // ---------- Panel ----------
 
-const el = (tag, props = {}, ...children) => {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...children);
-  return e;
-};
 const dot = k => { const i = el('i'); i.style.background = COLORS[k]; return i; };
-const button = (text, onclick, quiet) => el('button', { type: 'button', textContent: text, onclick, className: quiet ? 'quiet' : '' });
 const show = (...children) => { panel.hidden = !children.length; panel.replaceChildren(...children); };
 
-function welcome() {
-  const input = el('input', { value: name, maxLength: 12, autocomplete: 'nickname', enterKeyHint: 'go' });
-  const enter = button(invited ? 'Join the race' : 'Make a race', () => sit(input.value.trim() || 'Alien'));
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') enter.click(); });
-  show(el('h2', { textContent: 'Race friends' }),
+// Make a new game, or join someone else's
+function choose() {
+  show(el('h2', { textContent: 'Multiplayer' }),
     el('p', { textContent: 'Everyone runs the same course at the same time. Whoever gets furthest wins.' }),
-    el('label', {}, 'Your name', input), enter);
-  if (!coarse()) input.focus();
+    button('Create a game', () => form('Create a game', 'Create', () => newCode())),
+    button('Join a game', () => join_(true)), button('Back', goHome, true));
+}
+function join_(typed) { // with a link the code is known already
+  if (!typed) return form('Join the game', 'Join', () => code);
+  const input = el('input', { maxLength: 200, autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'ABCDE' });
+  form('Join a game', 'Join', () => /([A-HJ-NP-Z2-9]{5})$/.exec(input.value.trim().toUpperCase())?.[1], el('label', {}, 'Game code or link', input));
+}
+function form(title, action, getCode, extra) {
+  const input = el('input', { value: name, maxLength: 12, autocomplete: 'nickname', enterKeyHint: 'go' });
+  const trouble = el('p', { hidden: true, role: 'alert', textContent: 'That is not a game code. It has five letters or numbers.' });
+  const enter = button(action, () => {
+    const found = getCode();
+    trouble.hidden = Boolean(found);
+    if (!found) return;
+    code = found;
+    sit(input.value.trim() || 'Alien');
+  });
+  show(el('h2', { textContent: title }), ...(extra ? [extra] : []), el('label', {}, 'Your name', input), trouble, enter,
+    button('Back', code ? goHome : choose, true));
+  for (const field of panel.querySelectorAll('input')) field.addEventListener('keydown', e => { if (e.key === 'Enter') enter.click(); });
+  if (!coarse()) panel.querySelector('input').focus();
 }
 const coarse = () => matchMedia('(pointer: coarse)').matches;
 
@@ -64,7 +76,7 @@ async function sit(chosen) {
   try {
     room = await join(code, name, {
       place: k => { place = k; race.color = Number(k ?? 0); },
-      players: all => { players = Object.fromEntries(Object.entries(all).filter(([, p]) => p)); refresh(); },
+      players: all => { players = Object.fromEntries(Object.entries(all).filter(([k, p]) => p && !Object.entries(all).some(([k2, q]) => q?.uid === p.uid && (k2 === place ? k !== place : k !== place && k2 > k)))); refresh(); },
       race: r => { current = r; if (room) begin(); },
       pos: heard,
     });
@@ -75,7 +87,7 @@ async function sit(chosen) {
     console.error(err);
     show(el('h2', { textContent: err.message === 'full' ? 'This race is full' : 'No connection' }),
       el('p', { textContent: err.message === 'full' ? `There is room for ${PLACES} players.` : 'The race could not be reached. Check your internet and try again.' }),
-      button('Try again', () => location.reload()));
+      button('Try again', () => location.reload()), button('Start screen', goHome, true));
   }
 }
 
@@ -102,6 +114,14 @@ async function start() {
   try { await room.start((current?.n || 0) + 1, crypto.getRandomValues(new Uint32Array(1))[0], COUNTDOWN); } catch {} // someone else was first
 }
 
+let picking = false;
+async function pickColor(k) {
+  if (picking) return;
+  picking = true;
+  try { await room.move(k); } finally { picking = false; }
+  refresh();
+}
+
 function refresh() {
   if (!room || place === null || (phase !== 'lobby' && phase !== 'results')) return;
   const list = Object.entries(players);
@@ -111,18 +131,28 @@ function refresh() {
   const top = ranking[0], tie = ranking.length > 1 && ranking[1].d === top.d;
   const begin = button(waiting ? 'Waiting for a friend…' : phase === 'results' ? 'Race again' : 'Start the race', start);
   begin.disabled = waiting;
-  const link = button('Share the link', share, true);
+  const colors = el('div', { className: 'colors', role: 'group', ariaLabel: 'Your colour' }, ...COLORS.map((color, k) => {
+    const mine = String(k) === place, taken = !mine && Boolean(players[k]);
+    const b = el('button', { type: 'button', disabled: taken, title: COLOR_NAMES[k], onclick: () => pickColor(String(k)) });
+    b.setAttribute('aria-label', COLOR_NAMES[k] + (taken ? ', taken' : ''));
+    b.setAttribute('aria-pressed', mine);
+    b.style.background = color;
+    return b;
+  }));
+  const link = button('Share the link', share, !waiting);
   show(
-    el('h2', { textContent: phase === 'lobby' || !top ? 'Race friends' : tie ? 'A tie!' : top.mine ? 'You win!' : `${top.name} wins!` }),
+    el('h2', { textContent: phase === 'lobby' || !top ? 'Multiplayer' : tie ? 'A tie!' : top.mine ? 'You win!' : `${top.name} wins!` }),
     ...(ranking.length ? [el('ul', {}, ...ranking.map(p => row(p.k, p.mine ? `${p.name} (you)` : p.name, `${p.d} m`)))]
-      : [el('p', { textContent: waiting ? 'Send the link to a friend. The race can start when they are here.' : 'Everyone here? Then start.' }),
-         el('ul', {}, ...list.map(([k, p]) => row(k, k === place ? `${p.name} (you)` : p.name)))]),
-    ...(waiting ? [link, begin] : [begin, link]));
+      : [el('p', { textContent: waiting ? 'Send the link to a friend, or tell them the game code. You can start when they are here.' : 'Everyone here? Then start.' }),
+         el('p', { className: 'code' }, 'Game code ', el('b', { textContent: code })),
+         el('ul', { className: 'names' }, ...list.map(([k, p]) => row(k, k === place ? `${p.name} (you)` : p.name)))]),
+    el('p', { className: 'pick', textContent: 'Your colour' }), colors,
+    ...(waiting ? [link, begin] : [begin, link]), button('Leave', goHome, true));
 }
 
 // ---------- The race ----------
 
-const startAt = k => (Number(k) - (PLACES - 1) / 2) * .72; // side by side on the start blocks
+const startAt = k => (Number(k) - (PLACES - 1) / 2) * .66; // side by side on the start blocks
 
 function begin() {
   if (!current) return;
@@ -257,8 +287,8 @@ race.on = true;
 reset('ready');
 say('');
 scoreEl.textContent = '';
-if (firebaseConfig) welcome();
-else show(el('h2', { textContent: 'Race friends' }), el('p', { textContent: 'Racing is not switched on yet. It will be here soon.' }),
-  button('Play alone', () => { location.href = location.pathname; }));
+if (firebaseConfig) code ? join_() : choose();
+else show(el('h2', { textContent: 'Multiplayer' }), el('p', { textContent: 'Racing is not switched on yet. It will be here soon.' }),
+  button('Start screen', goHome));
 
 export const peek = () => ({ phase, place, players, current, field: field(), others, code }); // handy for testing

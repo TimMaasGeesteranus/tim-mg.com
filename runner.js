@@ -4,8 +4,6 @@
 // The course is a grid of square cells (x, y) seen end on; a block fills one cell from z0 to z1.
 // "o" is which way is up: 0 to 3 quarter turns.
 
-import { menuOpen } from './menu.js';
-import { firebaseConfig } from './firebase-config.js';
 
 const CELL = 2.2;           // width and height of a block
 const HALF = .36;           // half the size of the runner, for collisions
@@ -52,7 +50,8 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Alien colours, one for each place in a race; alone you are always the first
-export const COLORS = ['#ff8a26', '#86d94a', '#ff7ab8', '#57c8ff', '#ffd43b', '#b995ff', '#f3efe6', '#f4533f'];
+export const COLOR_NAMES = ['Orange', 'Green', 'Pink', 'Blue', 'Yellow', 'Purple', 'White', 'Red', 'Teal', 'Grey'];
+export const COLORS = ['#ff8a26', '#86d94a', '#ff7ab8', '#57c8ff', '#ffd43b', '#b995ff', '#f3efe6', '#f4533f', '#18b59b', '#8d95ad'];
 const SKINS = COLORS.map(hex => {
   const lit = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
   return { lit, shade: [lit[0] * .86, lit[1] * .7, lit[2] * .62] };
@@ -160,7 +159,7 @@ export function reset(mode, { seed = Math.floor(Math.random() * 2 ** 32), x = 0 
   extend();
   if (race.on) return;
   messageEl.classList.toggle('on', mode === 'ready');
-  if (mode === 'ready') messageEl.children[1].textContent = coarse ? 'Tap to start' : 'Press space to start';
+  if (mode === 'ready') messageEl.children[1].textContent = coarse ? 'Tap to start' : 'Press any key to start';
   if (mode === 'ready') messageEl.children[2].textContent = coarse ? 'Right thumb steers, left thumb jumps' : '';
 }
 
@@ -787,7 +786,7 @@ function drawFigure(frame, who, { lit: skin, shade: skinDark }, ghost = false) {
 // ---------- Input ----------
 
 function press(turn = true) { // jump, or start
-  if (race.on && g.mode !== 'run' || solo.busy) return;
+  if (g.mode !== 'run' && (race.on || solo.busy)) return;
   if (g.mode === 'run') {
     if (turn) trySpecial('spin'); // jump again in the air: a 360
     g.buffer = .13;
@@ -812,7 +811,14 @@ function takeTurn(code) {
   return n >= 0;
 }
 addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || menuOpen() || e.target.closest?.('#menu, .panel')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('.panel')) return;
+  if (e.target.closest?.('.choices') && /^(Enter|Space|NumpadEnter)$/.test(e.code)) return; // presses that button
+  // Any ordinary key starts playing alone
+  if (g.mode === 'ready' && !race.on && !e.repeat && !solo.busy && /^(Key|Digit|Numpad|Arrow|Space|Enter|Backspace|Comma|Period|Slash|Semicolon|Quote|Bracket|Backslash|Minus|Equal|Backquote|Intl)/.test(e.code)) {
+    press();
+    document.activeElement?.blur();
+    if (!SIDES[e.code]) return e.preventDefault();
+  }
   if (e.code === 'KeyG') { if (!race.views) g.keys.grab = true; return; }
   const s = SIDES[e.code], down = e.code === 'ArrowDown' || e.code === 'KeyS';
   if (!s && !down && !JUMPS.includes(e.code)) return;
@@ -924,7 +930,6 @@ function frame(now) {
   slow = clamp(slow + (now - last > 24 && now - last < 200 ? 1 : -.5), 0, 60);
   if (slow === 60 && Math.min(sharpest, devicePixelRatio || 1) > 1) { sharpest = Math.max(1, Math.min(sharpest, devicePixelRatio || 1) - .5); slow = 0; resize(); }
   last = now;
-  if (menuOpen() && (!race.on || race.views)) return requestAnimationFrame(frame); // paused
   const move = () => { for (let left = dt; left > 1e-6; left -= 1 / 120) step(Math.min(left, 1 / 120)); };
   if (race.views) {
     for (const v of race.views) { play(v.state); move(); }
@@ -943,11 +948,3 @@ requestAnimationFrame(frame);
 
 export { step, animate, draw, drawViews, press, release, side, speedAt }; // handy for testing
 export const state = () => g;
-
-const visit = () => {
-  if (/^#race/.test(location.hash)) import('./race.js');
-  else if (location.hash === '#duo' && !coarse) import('./duo.js');
-  else if (firebaseConfig && !race.on) import('./board.js').then(board => { if (location.hash === '#top') board.open(); });
-};
-addEventListener('hashchange', visit);
-visit();

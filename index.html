@@ -51,11 +51,25 @@
   .panel li { padding: .3rem 0; font-size: 1.1rem; }
   .panel li b, #standings b { margin-left: auto; font-variant-numeric: tabular-nums; }
   .panel i, #standings i { flex: none; width: .85em; height: .85em; border-radius: 50%; border: 2px solid #171a45; box-shadow: 0 0 0 1px #fff1dc; }
-  .panel button { display: block; width: 100%; margin-top: .6rem; padding: .8rem; font: inherit; font-size: 1.1rem; font-weight: 700; cursor: pointer;
+  .panel button, .choices button { display: block; width: 100%; margin-top: .6rem; padding: .8rem; font: inherit; font-size: 1.1rem; font-weight: 700; cursor: pointer;
                  color: #0b1533; background: #ff9142; border: 2px solid #ff9142; border-radius: .9rem; }
-  .panel button.quiet { color: #fff1dc; background: none; border-color: #fff1dc; }
+  .panel button.quiet, .choices button.quiet { color: #fff1dc; background: none; border-color: #fff1dc; }
   .panel button:disabled { color: #a9b4e0; background: none; border-color: #4a5da8; cursor: default; }
-  .panel :focus-visible { outline: 3px solid #fff1dc; outline-offset: 2px; }
+  .choices { width: min(17rem, 100%); margin: 1.2rem auto 0; }
+  .choices[hidden] { display: none; }
+  #message.on .choices { pointer-events: auto; }
+  .choices button { text-shadow: none; }
+  .choices button.quiet { background: #101b48; }
+  .panel .names { display: grid; grid-template-columns: 1fr 1fr; column-gap: .8rem; }
+  .panel .names li { min-width: 0; }
+  .panel .pick { margin-bottom: .4rem; }
+  .colors { display: grid; grid-template-columns: repeat(5, 1fr); gap: .55rem; justify-items: center; margin-bottom: .5rem; }
+  .panel .colors button { width: 2.75rem; height: 2.75rem; margin: 0; padding: 0; border: 3px solid #171a45; border-radius: 50%; }
+  .panel .colors button[aria-pressed=true] { box-shadow: 0 0 0 3px #fff1dc; }
+  .panel .colors button:disabled { opacity: .22; }
+  .panel .code { font-size: 1.15rem; }
+  .panel .code b { letter-spacing: .12em; }
+  .panel :focus-visible, .choices :focus-visible { outline: 3px solid #fff1dc; outline-offset: 2px; }
   .panel li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #board ol { list-style: none; margin: 0 0 .6rem; padding: 0; }
   #board li { padding: .12rem 0; }
@@ -70,6 +84,6 @@
 <div id="stick" aria-hidden="true" hidden><i></i></div>
 <p class="hud" id="score"></p>
 <div class="hud on" id="message" role="status"><h1>Space Runner</h1><p></p><p></p></div>
-<script type="module" src="./runner.js"></script>
+<script type="module" src="./home.js"></script>
 </body>
 </html>

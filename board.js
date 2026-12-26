@@ -1,5 +1,6 @@
 // The leaderboard for playing alone: the hundred best runs of all time, any number per player.
 import { solo, race, state, reset } from './runner.js';
+import { el, button, goHome } from './ui.js';
 import { TOP, topScores, saveScore } from './net.js';
 
 const SHORT = 10; // shown before "More"
@@ -14,12 +15,6 @@ let name = '', mine = {}; // mine: place -> when, for the runs saved from this b
 try { name = localStorage.getItem('race-name') || ''; mine = JSON.parse(localStorage.getItem('board-mine')) || {}; } catch {}
 const fetchScores = async () => { try { scores = await topScores(); } catch (err) { console.warn(err.message); } };
 
-const el = (tag, props = {}, ...children) => {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...children);
-  return e;
-};
-const button = (text, onclick, quiet) => el('button', { type: 'button', textContent: text, onclick, className: quiet ? 'quiet' : '' });
 function show(...children) {
   panel.hidden = !children.length;
   panel.replaceChildren(...children);
@@ -64,7 +59,7 @@ function askName(d, place) {
       await fetchScores();
       if (id) mine[id] = scores.find(s => s.id === id)?.at;
       try { localStorage.setItem('race-name', name); localStorage.setItem('board-mine', JSON.stringify(mine)); } catch {}
-      if (id) show(el('h2', { textContent: `Number ${scores.findIndex(s => s.id === id) + 1} of all time` }), list(id), button('Run again', again));
+      if (id) show(el('h2', { textContent: `Number ${scores.findIndex(s => s.id === id) + 1} of all time` }), list(id), button('Run again', again), button('Start screen', goHome, true));
       else tooLow();
       solo.busy = false;
     } catch (err) {
@@ -78,13 +73,13 @@ function askName(d, place) {
   input.addEventListener('keydown', e => { if (e.key === 'Enter') save.click(); });
   show(el('h2', { textContent: place === 1 ? 'A new all-time record!' : `Number ${place} of all time` }),
     el('p', { textContent: message.children[1].textContent }), // the distance and your best
-    el('label', {}, 'Your name', input), trouble, save, button('Run again', again, true));
+    el('label', {}, 'Your name', input), trouble, save, button('Run again', again, true), button('Start screen', goHome, true));
 }
 
 function tooLow() {
   show(el('h2', { textContent: `Not in the top ${TOP}` }),
     el('p', { textContent: `${message.children[1].textContent}. You need more than ${scores.at(-1).d} m, so this run is not saved.` }),
-    list(), button('Run again', again));
+    list(), button('Run again', again), button('Start screen', goHome, true));
 }
 
 solo.started = () => { hide(); fetchScores(); };
@@ -98,13 +93,13 @@ solo.finished = d => {
   place <= TOP ? askName(d, place) : tooLow();
 };
 
-// From the menu
+// From the start screen
 export async function open() {
   if (race.on) return;
   if (state().mode !== 'ready') reset('ready');
   solo.busy = true;
   message.classList.remove('on');
-  const close = button('Play', () => { history.replaceState(null, '', location.pathname); again(); });
+  const close = button('Back', () => { hide(); reset('ready'); });
   const title = el('h2', { textContent: 'All-time leaderboard' });
   show(title, el('p', { textContent: 'Loading…' }));
   await fetchScores();
