@@ -91,6 +91,11 @@ race.frame = dt => {
     if (winner) winner.wins++;
     for (const v of views) v.label.textContent = `${v.wins} ${v.wins === 1 ? 'win' : 'wins'}`;
     say(winner ? `${COLOR_NAMES[winner.color]} wins!` : 'A tie!', 'Press space to race again');
+    if (winner) { // the name in its own colour
+      const who = el('span', { textContent: COLOR_NAMES[winner.color] });
+      who.style.color = COLORS[winner.color];
+      message.children[0].replaceChildren(who, ' wins!');
+    }
     phase = 'done';
     choices.children[0].textContent = 'Race again';
     choices.hidden = false;
