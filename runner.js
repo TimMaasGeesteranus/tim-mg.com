@@ -245,7 +245,7 @@ function step(dt) {
   // Sideways, always gliding
   if (steerer) g.steer = steerer.push; // also right after a restart, with the thumb still down
   if (g.turned && (Math.abs(g.steer) < .3 || g.steer * g.turned < 0)) g.turned = 0;
-  let want = g.turned || g.both > .05 && !g.ground ? 0 : g.steer * SLIDE; // both keys: straight on
+  let want = g.turned || g.both > .03 && !g.ground ? 0 : g.steer * SLIDE; // both keys: straight on
   g.vx = lerp(g.vx, want, 1 - Math.exp(-(steerer ? 8 : 13) * dt));
   shift(g.vx * dt, 0);
   for (const c of touching()) {
@@ -259,7 +259,7 @@ function step(dt) {
   // Up and down
   if (g.ground && g.buffer > 0) {
     g.vy = JUMP; g.climb = 0; g.ground = false; g.buffer = 0; g.squash = -.35; g.fallen = 0; g.late = 1; g.jumps++;
-    if (!g.trick && Math.random() < .5) startTrick(g);
+    if (!g.trick && !g.both && Math.random() < .5) startTrick(g);
   }
   if (g.ground) {
     shift(0, -.02);
@@ -318,7 +318,7 @@ export function doTricks(who, dt, atRandom) {
   if (who.special && (who.special.t += dt / (who.special.kind === 'back' ? .62 : .5) * (who.ground ? 2.5 : 1)) >= 1) who.special = null;
   // Reaching for the board: a flip already under way is finished first, but quicker
   const reach = who.grabFor > 0 && !who.ground;
-  if (who.trick && (who.trick.t += dt / .5 * (reach ? 2.5 : 1)) >= 1) who.trick = null;
+  if (who.trick && (who.trick.t += dt / .5 * (reach ? 7 : 1)) >= 1) who.trick = null;
   who.grabFor = who.ground ? 0 : who.grabFor - dt;
   who.grab = lerp(who.grab, reach && !who.trick ? 1 : 0, 1 - Math.exp(-15 * dt));
   if (!atRandom) return;
@@ -337,8 +337,9 @@ function animate(dt) { // things that only matter for looks
   g.leap = lerp(g.leap, g.ground ? 0 : 1, 1 - Math.exp(-16 * dt));
   g.pitch = lerp(g.pitch, g.ground ? 0 : clamp(g.vy * .045, -.2, .5), 1 - Math.exp(-14 * dt));
   // Left and right together in the air: grab the board, for as long as both are held
-  g.both = g.keys[-1] && g.keys[1] ? g.both + dt : 0;
-  if (g.both > .05 && !g.ground && g.mode === 'run') g.grabFor = Math.max(g.grabFor, .25);
+  // (or G: many laptops do not report a third key while jump is held)
+  g.both = g.keys.grab || g.keys[-1] && g.keys[1] ? g.both + dt : 0;
+  if (g.both > .03 && !g.ground && g.mode === 'run') g.grabFor = Math.max(g.grabFor, .25);
   doTricks(g, dt, g.mode === 'run' && !g.blocked);
   g.facing = lerp(g.facing, g.mode === 'ready' ? 1 : 0, 1 - Math.exp(-9 * dt));
   g.lean = lerp(g.lean, clamp(g.vx * .035, -.35, .35), ease);
@@ -812,6 +813,7 @@ function takeTurn(code) {
 }
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || menuOpen() || e.target.closest?.('#menu, .panel')) return;
+  if (e.code === 'KeyG') { if (!race.views) g.keys.grab = true; return; }
   const s = SIDES[e.code], down = e.code === 'ArrowDown' || e.code === 'KeyS';
   if (!s && !down && !JUMPS.includes(e.code)) return;
   e.preventDefault();
@@ -821,6 +823,7 @@ addEventListener('keydown', e => {
   if (s) { g.keys[s] = true; g.steer = s; g.turned = 0; } else press();
 });
 addEventListener('keyup', e => {
+  if (e.code === 'KeyG') g.keys.grab = false;
   if (!takeTurn(e.code)) return;
   const s = SIDES[e.code];
   if (s) g.keys[s] = false;
