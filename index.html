@@ -57,12 +57,11 @@
   .panel button:disabled { color: #a9b4e0; background: none; border-color: #4a5da8; cursor: default; }
   .panel :focus-visible { outline: 3px solid #fff1dc; outline-offset: 2px; }
   .panel li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #board.low { top: auto; bottom: max(1rem, env(safe-area-inset-bottom)); max-height: 50dvh; padding: .9rem 1.25rem; pointer-events: none; }
-  #board.low h2 { font-size: 1.15rem; margin-bottom: .3rem; }
-  #board.low ol { margin: 0; }
   #board ol { list-style: none; margin: 0 0 .6rem; padding: 0; }
   #board li { padding: .12rem 0; }
-  #board li::before { content: attr(value) '.'; width: 1.7em; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+  #board li::before { content: attr(value) '.'; width: 2.3em; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+  #board li.gap { justify-content: center; }
+  #board li.gap::before { content: none; }
   #board li.you { color: #ff9142; font-weight: 700; }
 </style>
 </head>

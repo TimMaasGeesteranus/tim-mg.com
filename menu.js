@@ -8,7 +8,7 @@ const GAMES = [
   firebaseConfig
     ? { name: 'Race friends', note: 'Online, everyone on their own device', page: './#race' }
     : { name: 'Race friends', note: 'Coming soon' },
-  ...(firebaseConfig ? [{ name: 'Leaderboard', note: 'The all-time top ten', page: './#top' }] : []),
+  ...(firebaseConfig ? [{ name: 'Leaderboard', note: 'The best runs of all time', page: './#top' }] : []),
 ];
 
 document.head.appendChild(document.createElement('style')).textContent = `

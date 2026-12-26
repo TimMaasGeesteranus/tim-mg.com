@@ -5,8 +5,8 @@
     "scores": {
       ".read": true,
       ".indexOn": "d",
-      "$uid": {
-        ".write": "auth != null && auth.uid === $uid && newData.exists() && (!data.exists() || newData.child('d').val() >= data.child('d').val())",
+      "$place": {
+        ".write": "auth != null && newData.exists() && (data.exists() ? newData.child('d').val() > data.child('d').val() : $place.matches(/^s[0-9][0-9]?$/))",
         ".validate": "newData.hasChildren(['name', 'd', 'at'])",
         "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 12" },
         "d": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() < 100000 && newData.val() % 1 === 0" },

@@ -2,16 +2,17 @@
 // each writing only their own data.
 import { firebaseConfig } from './firebase-config.js';
 
-export const TOP = 10;
+export const TOP = 100; // places on the leaderboard
 
-// The all-time top ten: [{ id, name, d }], best first. Reading needs no account or library.
+// The leaderboard: [{ id, name, d, at }], best first. Reading needs no account or library.
 export async function topScores() {
   const reply = await fetch(`${firebaseConfig.databaseURL}/scores.json?orderBy="d"&limitToLast=${TOP}`);
   if (!reply.ok) throw new Error(`Leaderboard: ${reply.status}`);
-  return Object.entries(await reply.json() || {}).map(([id, s]) => ({ id, name: s.name, d: s.d })).sort((a, b) => b.d - a.d);
+  return Object.entries(await reply.json() || {}).map(([id, s]) => ({ id, ...s })).sort((a, b) => b.d - a.d || a.at - b.at);
 }
 
-// Everyone has one line on the board, tied to an unnamed account kept in this browser
+// Puts a run on the board: in a free place, or else in place of the lowest score. The rules allow
+// nothing else, so there are never more than a hundred. Gives its place back, or null if too low.
 let keeper;
 export async function saveScore(name, d) {
   const [{ initializeApp }, auth, db] = await sdk();
@@ -19,9 +20,18 @@ export async function saveScore(name, d) {
   let session;
   try { session = auth.initializeAuth(keeper, { persistence: auth.browserLocalPersistence }); } catch { session = auth.getAuth(keeper); }
   await session.authStateReady();
-  const { uid } = session.currentUser ?? (await auth.signInAnonymously(session)).user;
-  await db.set(db.ref(db.getDatabase(keeper), `scores/${uid}`), { name, d, at: db.serverTimestamp() });
-  return uid;
+  if (!session.currentUser) await auth.signInAnonymously(session);
+  for (let attempt = 1; ; attempt++) {
+    const scores = await topScores(), used = new Set(scores.map(s => s.id));
+    const free = Array.from({ length: TOP }, (_, i) => `s${i}`).filter(id => !used.has(id));
+    const full = scores.length >= TOP, lowest = scores.at(-1);
+    if (full && d <= lowest.d) return null;
+    const id = full ? lowest.id : free[Math.floor(Math.random() * free.length)];
+    try {
+      await db.set(db.ref(db.getDatabase(keeper), `scores/${id}`), { name, d, at: db.serverTimestamp() });
+      return id;
+    } catch (err) { if (attempt === 3) throw err; } // someone else just took it: look again
+  }
 }
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
