@@ -64,9 +64,10 @@
   .panel .names li { min-width: 0; }
   .panel .pick { margin-bottom: .4rem; }
   .colors { display: grid; grid-template-columns: repeat(5, 1fr); gap: .55rem; justify-items: center; margin-bottom: .5rem; }
-  .panel .colors button { width: 2.75rem; height: 2.75rem; margin: 0; padding: 0; border: 3px solid #171a45; border-radius: 50%; }
-  .panel .colors button[aria-pressed=true] { box-shadow: 0 0 0 3px #fff1dc; }
-  .panel .colors button:disabled { opacity: .22; }
+  .panel .colors button, #duo .colors button { margin: 0; padding: 0; border: 3px solid #171a45; border-radius: 50%; cursor: pointer; }
+  .colors button, .panel .colors button { width: 2.75rem; height: 2.75rem; }
+  .panel .colors button[aria-pressed=true], .colors button[aria-pressed=true] { box-shadow: 0 0 0 3px #fff1dc; }
+  .colors button:disabled { opacity: .22; cursor: default; }
   .panel .code { font-size: 1.15rem; }
   .panel .code b { letter-spacing: .12em; }
   .panel :focus-visible, .choices :focus-visible { outline: 3px solid #fff1dc; outline-offset: 2px; }

@@ -1,5 +1,5 @@
 // Racing friends: a room behind a link, a shared countdown, and the others as see-through aliens.
-import { el, button, goHome } from './ui.js';
+import { el, button, goHome, colorPicker } from './ui.js';
 import { firebaseConfig } from './firebase-config.js';
 import { join, PLACES } from './net.js';
 import { race, COLORS, COLOR_NAMES, reset, go, finish, follow, score, speedAt, state, startTrick, startSpecial, doTricks } from './runner.js';
@@ -114,16 +114,37 @@ async function start() {
   try { await room.start((current?.n || 0) + 1, crypto.getRandomValues(new Uint32Array(1))[0], COUNTDOWN); } catch {} // someone else was first
 }
 
-let picking = false;
-async function pickColor(k) {
-  if (picking) return;
-  picking = true;
-  try { await room.move(k); } finally { picking = false; }
+// Picking a colour shows at once; the last one tapped wins if you change your mind quickly
+let wish = null, moving = false, note = '';
+const colors = colorPicker(COLORS, COLOR_NAMES, async k => {
+  wish = k;
+  note = '';
   refresh();
-}
+  if (moving) return;
+  moving = true;
+  while (wish !== null && String(wish) !== place) {
+    const target = wish;
+    await room.move(String(target)).catch(err => console.warn(err.message));
+    if (wish !== target) continue;
+    if (String(target) !== place) note = `${COLOR_NAMES[target]} is not available, pick another colour`;
+    break;
+  }
+  wish = null;
+  moving = false;
+  refresh();
+});
+// Do not redraw the panel under a finger, that would swallow the tap
+let pressed = false, waitingToDraw = false;
+panel.addEventListener('pointerdown', () => { pressed = true; });
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => setTimeout(() => {
+  pressed = false;
+  if (waitingToDraw) refresh();
+}, 80));
 
 function refresh() {
   if (!room || place === null || (phase !== 'lobby' && phase !== 'results')) return;
+  waitingToDraw = pressed;
+  if (pressed) return;
   const list = Object.entries(players);
   const ranking = phase === 'results' ? field() : [];
   const waiting = list.length < 2;
@@ -131,14 +152,7 @@ function refresh() {
   const top = ranking[0], tie = ranking.length > 1 && ranking[1].d === top.d;
   const begin = button(waiting ? 'Waiting for a friend…' : phase === 'results' ? 'Race again' : 'Start the race', start);
   begin.disabled = waiting;
-  const colors = el('div', { className: 'colors', role: 'group', ariaLabel: 'Your colour' }, ...COLORS.map((color, k) => {
-    const mine = String(k) === place, taken = !mine && Boolean(players[k]);
-    const b = el('button', { type: 'button', disabled: taken, title: COLOR_NAMES[k], onclick: () => pickColor(String(k)) });
-    b.setAttribute('aria-label', COLOR_NAMES[k] + (taken ? ', taken' : ''));
-    b.setAttribute('aria-pressed', mine);
-    b.style.background = color;
-    return b;
-  }));
+  colors.update({ mine: wish ?? Number(place), taken: Object.keys(players).filter(k => k !== place).map(Number) });
   const link = button('Share the link', share, !waiting);
   show(
     el('h2', { textContent: phase === 'lobby' || !top ? 'Multiplayer' : tie ? 'A tie!' : top.mine ? 'You win!' : `${top.name} wins!` }),
@@ -146,7 +160,7 @@ function refresh() {
       : [el('p', { textContent: waiting ? 'Send the link to a friend, or tell them the game code. You can start when they are here.' : 'Everyone here? Then start.' }),
          el('p', { className: 'code' }, 'Game code ', el('b', { textContent: code })),
          el('ul', { className: 'names' }, ...list.map(([k, p]) => row(k, k === place ? `${p.name} (you)` : p.name)))]),
-    el('p', { className: 'pick', textContent: 'Your colour' }), colors,
+    el('p', { className: 'pick', textContent: note || 'Your colour' }), colors,
     ...(waiting ? [link, begin] : [begin, link]), button('Leave', goHome, true));
 }
 
