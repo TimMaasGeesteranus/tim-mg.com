@@ -90,13 +90,6 @@ function plan(kind) {
     for (const b of [1, 2]) for (const a of [0, s * (far - 1), s * (far - 2)]) clear(a, b, z0 - v * .2, z1);
     const [cx, cy] = at(s * far, 1);
     node = { x: cx, y: cy, o: (o + s + 4) % 4, z0, z1, kind, side: s, far };
-  } else if (kind === 'flip') { // a block overhead: jump up against it and go on upside down
-    const z0 = Math.max(g.node.z0 + v * .35, end - v * .7), z1 = end + len;
-    blocks.push(block(...at(0, 2), z0, z1, true));
-    clear(0, 1, z0 - v * .2, z1);
-    clear(0, 0, end, z1);
-    const [cx, cy] = at(0, 2);
-    node = { x: cx, y: cy, o: (o + 2) % 4, z0, z1, kind };
   } else if (kind === 'side') { // the next block lies alongside
     const z0 = Math.max(g.node.z0 + v * .1, end - v * .5), z1 = end + len;
     blocks.push(block(...at(s, 0), z0, z1, true));
@@ -117,11 +110,7 @@ function plan(kind) {
   return { node, blocks, air };
 }
 
-// The room kept free above the current block may be used by a block to flip onto
-const overhead = (c, b) => c.x === b.x && c.y === b.y && c.z0 < b.z0 && c.z1 <= g.node.z1;
-
 function commit({ node, blocks, air }) {
-  if (node.kind === 'flip') g.air = g.air.map(c => overhead(c, blocks[0]) ? { ...c, z1: blocks[0].z0 } : c);
   g.air.push(...air);
   g.blocks = g.blocks.filter(q => q.main || !(air.some(c => meets(q, c, 1)) || blocks.some(b => meets(q, b, 1))));
   g.blocks.push(...blocks);
@@ -137,9 +126,9 @@ function extend() {
     let next = null;
     for (let i = 0; i < 14 && !next; i++) {
       const roll = random();
-      const kind = n === 1 ? 'ahead' : n === 2 ? 'wall' : n > 4 && roll < .13 ? 'flip' : roll < .43 ? 'wall' : roll < .58 ? 'side' : 'gap';
+      const kind = n === 1 ? 'ahead' : n === 2 ? 'wall' : roll < .38 ? 'wall' : roll < .55 ? 'side' : 'gap';
       const p = plan(kind);
-      const ok = !p.blocks.some(b => g.air.some(c => meets(b, c) && !(p.node.kind === 'flip' && overhead(c, b))) || g.blocks.some(q => q.main && meets(b, q)))
+      const ok = !p.blocks.some(b => g.air.some(c => meets(b, c)) || g.blocks.some(q => q.main && meets(b, q)))
               && !p.air.some(c => g.blocks.some(q => q.main && meets(c, q)));
       if (ok) next = p;
     }
